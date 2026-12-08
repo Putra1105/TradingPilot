@@ -39,6 +39,7 @@ def executed_signal_id(session: Session, tenant: Tenant) -> uuid.UUID:
         adapter=PaperExchangeAdapter(),
         limits=LIMITS,
         balance=BALANCE,
+        max_signal_age=INGESTION_CONFIG.max_signal_age,
     )
     return result.signal_id
 

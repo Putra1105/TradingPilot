@@ -115,3 +115,10 @@ def test_leverage_above_limit_is_rejected(session: Session, tenant: Tenant) -> N
     config = replace(INGESTION_CONFIG, limits=replace(INGESTION_CONFIG.limits, max_leverage=5))
     result = ingest_message(session, make_message(tenant.id), config)
     assert result.reject_code == "LEVERAGE_EXCEEDED"
+
+
+def test_old_signal_is_rejected_as_stale(session: Session, tenant: Tenant) -> None:
+    sent = datetime.now(UTC) - INGESTION_CONFIG.max_signal_age - timedelta(seconds=1)
+    result = ingest_message(session, make_message(tenant.id, received_at=sent), INGESTION_CONFIG)
+    assert result.outcome is IngestionOutcome.REJECTED
+    assert result.reject_code == "STALE_SIGNAL"

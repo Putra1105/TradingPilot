@@ -1,4 +1,5 @@
 import uuid
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -64,6 +65,7 @@ def _execute(
     signal_id: uuid.UUID,
     adapter: ExchangeAdapter,
     balance: Decimal = BALANCE,
+    now: datetime | None = None,
 ) -> Order | None:
     return execute_signal(
         session,
@@ -72,6 +74,8 @@ def _execute(
         adapter=adapter,
         limits=LIMITS,
         balance=balance,
+        max_signal_age=INGESTION_CONFIG.max_signal_age,
+        now=now,
     )
 
 
@@ -173,3 +177,26 @@ def test_rejected_signal_is_not_executable(session: Session, tenant: Tenant) -> 
     assert result.signal_id is not None
     with pytest.raises(SignalNotExecutable):
         _execute(session, tenant.id, result.signal_id, PaperExchangeAdapter())
+
+
+def test_stale_signal_is_not_opened(session: Session, tenant: Tenant) -> None:
+    signal_id = _accepted_signal(session, tenant)
+    later = datetime.now(UTC) + INGESTION_CONFIG.max_signal_age + timedelta(seconds=1)
+    adapter = ScriptedAdapter()
+
+    assert _execute(session, tenant.id, signal_id, adapter, now=later) is None
+    signal = session.get(Signal, signal_id)
+    assert signal is not None and signal.status == SignalStatus.FAILED
+    assert adapter.calls == []
+
+
+def test_pending_order_is_still_resumed_when_stale(session: Session, tenant: Tenant) -> None:
+    # The order may already exist on the exchange, so it must be reconciled, not abandoned.
+    signal_id = _accepted_signal(session, tenant)
+    adapter = ScriptedAdapter(ExchangeUnavailable("timeout"))
+    with pytest.raises(ExchangeUnavailable):
+        _execute(session, tenant.id, signal_id, adapter)
+
+    later = datetime.now(UTC) + timedelta(hours=1)
+    order = _execute(session, tenant.id, signal_id, adapter, now=later)
+    assert order is not None and order.status == OrderStatus.FILLED

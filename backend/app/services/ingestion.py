@@ -3,7 +3,7 @@
 import logging
 import uuid
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 
@@ -41,6 +41,7 @@ class IngestionConfig:
     balance: Decimal
     duplicate_window: timedelta
     max_signal_length: int
+    max_signal_age: timedelta
 
 
 def _find_source(session: Session, message: IncomingSignalMessage) -> SignalSource | None:
@@ -74,9 +75,14 @@ def _reject(session: Session, signal: Signal, code: str, detail: str) -> Ingesti
 
 
 def ingest_message(
-    session: Session, message: IncomingSignalMessage, config: IngestionConfig
+    session: Session,
+    message: IncomingSignalMessage,
+    config: IngestionConfig,
+    *,
+    now: datetime | None = None,
 ) -> IngestionResult:
     """Store and validate one message. The caller commits."""
+    now = now or datetime.now(UTC)
     source = _find_source(session, message)
     if source is None:
         logger.warning(
@@ -122,6 +128,12 @@ def ingest_message(
     )
     if repost is not None:
         return _reject(session, signal, "DUPLICATE_CONTENT", f"same text as signal {repost}")
+
+    age = now - message.received_at
+    if age > config.max_signal_age:
+        return _reject(
+            session, signal, "STALE_SIGNAL", f"signal is {int(age.total_seconds())}s old"
+        )
 
     try:
         parsed = parse_signal(message.text, max_length=config.max_signal_length)

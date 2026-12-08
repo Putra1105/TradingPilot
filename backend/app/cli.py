@@ -2,6 +2,8 @@
 
 python -m app.cli add-tenant "My desk"
 python -m app.cli add-source <tenant-id> <telegram-chat-id> "Signal group name"
+python -m app.cli telegram-login
+python -m app.cli telegram-chats
 """
 
 import argparse
@@ -46,12 +48,22 @@ def main() -> None:
     source_cmd.add_argument("tenant_id", type=uuid.UUID)
     source_cmd.add_argument("chat_id")
     source_cmd.add_argument("name")
+    sub.add_parser("telegram-login", help="log in to your Telegram account (interactive)")
+    sub.add_parser("telegram-chats", help="list your chats with their ids")
     args = parser.parse_args()
 
     if args.command == "add-tenant":
         print(add_tenant(args.name))
-    else:
+    elif args.command == "add-source":
         print(add_source(args.tenant_id, args.chat_id, args.name))
+    else:
+        import asyncio
+
+        from app.core.config import get_settings
+        from app.telegram.client import list_chats, login
+
+        command = login if args.command == "telegram-login" else list_chats
+        asyncio.run(command(get_settings()))
 
 
 if __name__ == "__main__":

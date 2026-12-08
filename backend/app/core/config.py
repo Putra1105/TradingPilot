@@ -1,14 +1,17 @@
+import uuid
 from decimal import Decimal
 from functools import lru_cache
 
-from pydantic import Field, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.domain.risk import RiskLimits
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore", env_ignore_empty=True
+    )
 
     app_env: str = "development"
     database_url: str = "postgresql+psycopg://tradepilot:tradepilot@localhost:5432/tradepilot"
@@ -27,7 +30,18 @@ class Settings(BaseSettings):
     # Comma-separated, e.g. "BTCUSDT,ETHUSDT". Empty means any USDT symbol.
     allowed_symbols: str = ""
     duplicate_signal_window_seconds: int = Field(default=600, ge=0)
+    # Signals older than this (by Telegram send time) are never executed.
+    max_signal_age_seconds: int = Field(default=300, ge=10)
     max_signal_length: int = Field(default=4000, ge=1, le=20000)
+
+    # Telegram listener (user account via MTProto). Only the listener needs these.
+    telegram_api_id: int | None = None
+    telegram_api_hash: SecretStr | None = None
+    # Telethon adds ".session". This file is a full login to the account: keep it secret.
+    telegram_session_name: str = ".secrets/telegram"
+    # The tenant that this Telegram account feeds signals into.
+    telegram_tenant_id: uuid.UUID | None = None
+    telegram_source_refresh_seconds: int = Field(default=60, ge=5)
 
     @model_validator(mode="after")
     def _enforce_safety(self) -> "Settings":

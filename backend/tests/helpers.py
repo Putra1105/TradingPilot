@@ -21,6 +21,7 @@ INGESTION_CONFIG = IngestionConfig(
     balance=BALANCE,
     duplicate_window=timedelta(minutes=10),
     max_signal_length=4000,
+    max_signal_age=timedelta(minutes=5),
 )
 
 VALID_LONG = """\U0001f680 #BTCUSDT LONG

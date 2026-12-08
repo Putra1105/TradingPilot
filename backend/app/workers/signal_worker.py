@@ -37,6 +37,7 @@ def ingestion_config(settings: Settings) -> IngestionConfig:
         balance=settings.paper_starting_balance_usdt,
         duplicate_window=timedelta(seconds=settings.duplicate_signal_window_seconds),
         max_signal_length=settings.max_signal_length,
+        max_signal_age=timedelta(seconds=settings.max_signal_age_seconds),
     )
 
 
@@ -67,6 +68,7 @@ def process_message(
                 adapter=adapter,
                 limits=config.limits,
                 balance=config.balance,
+                max_signal_age=config.max_signal_age,
             )
         logger.info("signal %s -> order %s", result.signal_id, order.id if order else None)
     return result.outcome
@@ -95,6 +97,7 @@ def resume_unfinished(
                     adapter=adapter,
                     limits=config.limits,
                     balance=config.balance,
+                    max_signal_age=config.max_signal_age,
                 )
         except Exception:
             logger.exception("resume failed for signal %s", signal_id)

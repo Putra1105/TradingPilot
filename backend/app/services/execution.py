@@ -6,6 +6,7 @@ call can be resumed with the same client_order_id instead of placing a second or
 
 import logging
 import uuid
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -94,11 +95,29 @@ def _load_order(session: Session, tenant_id: uuid.UUID, signal_id: uuid.UUID) ->
     )
 
 
+def _as_utc(value: datetime) -> datetime:
+    # PostgreSQL returns aware datetimes; SQLite (tests) drops the zone but stores UTC.
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
 def _create_pending_order(
-    session: Session, signal: Signal, adapter: ExchangeAdapter, limits: RiskLimits, balance: Decimal
+    session: Session,
+    signal: Signal,
+    adapter: ExchangeAdapter,
+    limits: RiskLimits,
+    balance: Decimal,
+    max_signal_age: timedelta,
+    now: datetime,
 ) -> Order | None:
     if signal.status != SignalStatus.ACCEPTED:
         raise SignalNotExecutable(f"signal {signal.id} is {signal.status}, not ACCEPTED")
+
+    age = now - _as_utc(signal.received_at)
+    if age > max_signal_age:
+        detail = f"signal is {int(age.total_seconds())}s old at execution"
+        transition(session, signal, SignalStatus.FAILED, {"code": "STALE_SIGNAL", "detail": detail})
+        session.commit()
+        return None
 
     try:
         plan = build_trade_plan(_parsed_from_signal(signal), limits, balance)
@@ -178,15 +197,24 @@ def execute_signal(
     adapter: ExchangeAdapter,
     limits: RiskLimits,
     balance: Decimal,
+    max_signal_age: timedelta,
+    now: datetime | None = None,
 ) -> Order | None:
-    """Return the signal's order, placing it if needed. Commits its own transactions."""
+    """Return the signal's order, placing it if needed. Commits its own transactions.
+
+    A new order is never opened for a signal older than max_signal_age. An order that is
+    already PENDING is still resumed, because it may already exist on the exchange.
+    """
     if adapter.is_live:
         raise LiveTradingForbidden("live exchange adapters are not allowed")
 
+    now = now or datetime.now(UTC)
     signal = _load_signal(session, tenant_id, signal_id)
     order = _load_order(session, tenant_id, signal_id)
     if order is None:
-        order = _create_pending_order(session, signal, adapter, limits, balance)
+        order = _create_pending_order(
+            session, signal, adapter, limits, balance, max_signal_age, now
+        )
         if order is None:
             return None
         signal = _load_signal(session, tenant_id, signal_id)

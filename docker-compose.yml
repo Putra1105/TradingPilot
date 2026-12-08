@@ -62,5 +62,19 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  # Opt-in: docker compose --profile telegram up
+  # Log in once first:  docker compose run --rm telegram-listener python -m app.cli telegram-login
+  telegram-listener:
+    <<: *backend
+    profiles: ["telegram"]
+    command: ["python", "-m", "app.telegram.listener"]
+    restart: unless-stopped
+    volumes:
+      # Holds the Telegram session file. Never commit or share this folder.
+      - ./backend/.secrets:/app/.secrets
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
 volumes:
   pgdata:

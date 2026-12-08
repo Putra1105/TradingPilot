@@ -29,3 +29,8 @@ dist/
 Thumbs.db
 .idea/
 .vscode/
+
+# Telegram login sessions (full access to the account)
+.secrets/
+*.session
+*.session-journal
