@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     # Signals older than this (by Telegram send time) are never executed.
     max_signal_age_seconds: int = Field(default=300, ge=10)
     max_signal_length: int = Field(default=4000, ge=1, le=20000)
+    # Seconds between mark-price checks of open paper positions.
+    position_poll_seconds: int = Field(default=3, ge=1, le=60)
 
     # Telegram listener (user account via MTProto). Only the listener needs these.
     telegram_api_id: int | None = None

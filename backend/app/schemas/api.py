@@ -1,9 +1,10 @@
 import uuid
 from datetime import datetime
-from decimal import Decimal
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict
+
+from app.schemas.types import Money
 
 
 class _ReadModel(BaseModel):
@@ -20,10 +21,10 @@ class SignalOut(_ReadModel):
     reject_detail: str | None
     symbol: str | None
     side: str | None
-    entry_low: Decimal | None
-    entry_high: Decimal | None
-    stop_loss: Decimal | None
-    take_profits: list[Decimal] | None
+    entry_low: Money | None
+    entry_high: Money | None
+    stop_loss: Money | None
+    take_profits: list[Money] | None
     leverage: int | None
     received_at: datetime
     created_at: datetime
@@ -48,15 +49,15 @@ class OrderOut(_ReadModel):
     symbol: str
     side: str
     order_type: str
-    quantity: Decimal
-    price: Decimal | None
+    quantity: Money
+    price: Money | None
     leverage: int
-    stop_loss: Decimal
-    take_profits: list[Decimal]
+    stop_loss: Money
+    take_profits: list[Money]
     status: str
     exchange_order_id: str | None
-    filled_quantity: Decimal
-    avg_fill_price: Decimal | None
+    filled_quantity: Money
+    avg_fill_price: Money | None
     created_at: datetime
 
 

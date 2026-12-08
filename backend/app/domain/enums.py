@@ -30,3 +30,8 @@ class OrderType(StrEnum):
 
 class SourceKind(StrEnum):
     TELEGRAM = "telegram"
+
+
+class PositionStatus(StrEnum):
+    OPEN = "OPEN"
+    CLOSED = "CLOSED"

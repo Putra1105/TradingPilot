@@ -1,15 +1,18 @@
 """Decide which Telegram messages reach the signal queue. Free of Telethon so it is testable."""
 
+import json
 import logging
+import time
 import uuid
 from collections.abc import Iterable
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Protocol
 
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.core.status import SEEN_CHATS_TTL_SECONDS, seen_chats_key
 from app.db.models import SignalSource
 from app.domain.enums import SourceKind
 from app.schemas.messages import IncomingSignalMessage
@@ -19,6 +22,37 @@ logger = logging.getLogger(__name__)
 
 class AsyncQueue(Protocol):
     async def rpush(self, name: str, *values: str) -> int: ...
+
+
+class AsyncHashStore(Protocol):
+    async def hset(self, name: str, key: str, value: str) -> int: ...
+    async def expire(self, name: str, time: int) -> bool: ...
+
+
+class ChatSightings:
+    """Remember untrusted groups/channels that posted, so the dashboard can offer to trust
+    them. Stores only chat id, title and time, in Redis, for a week."""
+
+    MIN_INTERVAL_SECONDS = 60
+
+    def __init__(self, store: AsyncHashStore, tenant_id: uuid.UUID) -> None:
+        self.store = store
+        self.key = seen_chats_key(tenant_id)
+        self._last_written: dict[str, float] = {}
+
+    async def note(
+        self, chat_id: int | str, title: str | None, now: datetime | None = None
+    ) -> bool:
+        chat = str(chat_id)
+        clock = time.monotonic()
+        if clock - self._last_written.get(chat, -1e9) < self.MIN_INTERVAL_SECONDS:
+            return False
+        seen = (now or datetime.now(UTC)).isoformat()
+        value = json.dumps({"chat_id": chat, "title": title, "last_seen": seen})
+        await self.store.hset(self.key, chat, value)
+        await self.store.expire(self.key, SEEN_CHATS_TTL_SECONDS)
+        self._last_written[chat] = clock
+        return True
 
 
 def load_trusted_chat_ids(

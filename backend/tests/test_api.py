@@ -12,7 +12,7 @@ from app.db.session import get_db
 from app.exchange.paper import PaperExchangeAdapter
 from app.services.execution import execute_signal
 from app.services.ingestion import ingest_message
-from tests.helpers import BALANCE, INGESTION_CONFIG, LIMITS, make_message
+from tests.helpers import CONTEXT, INGESTION_CONFIG, make_message
 
 
 @pytest.fixture
@@ -37,9 +37,7 @@ def executed_signal_id(session: Session, tenant: Tenant) -> uuid.UUID:
         tenant_id=tenant.id,
         signal_id=result.signal_id,
         adapter=PaperExchangeAdapter(),
-        limits=LIMITS,
-        balance=BALANCE,
-        max_signal_age=INGESTION_CONFIG.max_signal_age,
+        context=CONTEXT,
     )
     return result.signal_id
 

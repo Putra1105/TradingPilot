@@ -1,0 +1,122 @@
+"""Per-tenant risk settings and the paper account (balance, margin in use)."""
+
+import uuid
+from dataclasses import dataclass
+from datetime import timedelta
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.config import Settings
+from app.db.models import Position, TenantSettings, TradeEvent
+from app.domain.enums import PositionStatus
+from app.domain.risk import RiskLimits
+
+EDITABLE_FIELDS = (
+    "paper_starting_balance",
+    "risk_per_trade_pct",
+    "max_leverage",
+    "default_leverage",
+    "max_stop_loss_distance_pct",
+    "max_signal_age_seconds",
+    "allowed_symbols",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class TradingContext:
+    limits: RiskLimits
+    balance: Decimal
+    available_margin: Decimal
+    max_signal_age: timedelta
+
+
+def get_or_create_settings(
+    session: Session, tenant_id: uuid.UUID, defaults: Settings
+) -> TenantSettings:
+    row = session.get(TenantSettings, tenant_id)
+    if row is None:
+        row = TenantSettings(
+            tenant_id=tenant_id,
+            paper_starting_balance=defaults.paper_starting_balance_usdt,
+            risk_per_trade_pct=defaults.risk_per_trade_pct,
+            max_leverage=defaults.max_leverage,
+            default_leverage=defaults.default_leverage,
+            max_stop_loss_distance_pct=defaults.max_stop_loss_distance_pct,
+            max_signal_age_seconds=defaults.max_signal_age_seconds,
+            allowed_symbols=sorted(defaults.risk_limits().allowed_symbols or []),
+        )
+        session.add(row)
+        session.flush()
+    return row
+
+
+def update_settings(session: Session, row: TenantSettings, changes: dict[str, Any]) -> dict:
+    """Apply already-validated changes and audit them. Returns {field: [old, new]}."""
+    diff: dict[str, list[Any]] = {}
+    for field, new in changes.items():
+        if field not in EDITABLE_FIELDS:
+            raise ValueError(f"{field} is not editable")
+        old = getattr(row, field)
+        if old != new:
+            diff[field] = [
+                str(old) if isinstance(old, Decimal) else old,
+                str(new) if isinstance(new, Decimal) else new,
+            ]
+            setattr(row, field, new)
+    if diff:
+        session.add(
+            TradeEvent(
+                tenant_id=row.tenant_id,
+                entity_type="settings",
+                entity_id=row.tenant_id,
+                from_state=None,
+                to_state="UPDATED",
+                payload=diff,
+            )
+        )
+    return diff
+
+
+def risk_limits(row: TenantSettings) -> RiskLimits:
+    return RiskLimits(
+        max_leverage=row.max_leverage,
+        default_leverage=row.default_leverage,
+        risk_per_trade_pct=row.risk_per_trade_pct,
+        max_stop_loss_distance_pct=row.max_stop_loss_distance_pct,
+        allowed_symbols=frozenset(row.allowed_symbols) or None,
+    )
+
+
+def realized_pnl_total(session: Session, tenant_id: uuid.UUID) -> Decimal:
+    values = session.scalars(select(Position.realized_pnl).where(Position.tenant_id == tenant_id))
+    return sum(values, Decimal(0))
+
+
+def open_positions(session: Session, tenant_id: uuid.UUID) -> list[Position]:
+    return list(
+        session.scalars(
+            select(Position).where(
+                Position.tenant_id == tenant_id, Position.status == PositionStatus.OPEN
+            )
+        )
+    )
+
+
+def margin_in_use(positions: list[Position]) -> Decimal:
+    return sum((p.remaining_quantity * p.entry_price / p.leverage for p in positions), Decimal(0))
+
+
+def load_trading_context(
+    session: Session, tenant_id: uuid.UUID, defaults: Settings
+) -> TradingContext:
+    row = get_or_create_settings(session, tenant_id, defaults)
+    balance = row.paper_starting_balance + realized_pnl_total(session, tenant_id)
+    return TradingContext(
+        limits=risk_limits(row),
+        balance=balance,
+        available_margin=balance - margin_in_use(open_positions(session, tenant_id)),
+        max_signal_age=timedelta(seconds=row.max_signal_age_seconds),
+    )

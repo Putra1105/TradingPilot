@@ -1,0 +1,146 @@
+import re
+import uuid
+from datetime import datetime
+from decimal import Decimal
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.schemas.api import TradeEventOut
+from app.schemas.types import Money
+
+_SYMBOL_RE = re.compile(r"^[A-Z0-9]{1,15}USDT$")
+
+
+class _ReadModel(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SettingsOut(_ReadModel):
+    paper_starting_balance: Money
+    risk_per_trade_pct: Money
+    max_leverage: int
+    default_leverage: int
+    max_stop_loss_distance_pct: Money
+    max_signal_age_seconds: int
+    allowed_symbols: list[str]
+    # Read-only: fixed by the environment and code, never editable from the dashboard.
+    paper_trading_enabled: bool
+    live_trading_enabled: bool
+    updated_at: datetime
+
+
+class SettingsUpdate(BaseModel):
+    """Partial update. Bounds match the environment settings' bounds."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    paper_starting_balance: Money | None = Field(default=None, gt=0, le=Decimal("1000000000"))
+    risk_per_trade_pct: Money | None = Field(default=None, gt=0, le=5)
+    max_leverage: int | None = Field(default=None, ge=1, le=125)
+    default_leverage: int | None = Field(default=None, ge=1, le=125)
+    max_stop_loss_distance_pct: Money | None = Field(default=None, gt=0, le=50)
+    max_signal_age_seconds: int | None = Field(default=None, ge=10, le=3600)
+    allowed_symbols: list[str] | None = Field(default=None, max_length=500)
+
+    @field_validator("allowed_symbols")
+    @classmethod
+    def _symbols(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        cleaned = sorted({s.strip().upper() for s in value if s.strip()})
+        bad = [s for s in cleaned if not _SYMBOL_RE.match(s)]
+        if bad:
+            raise ValueError(f"not USDT futures symbols: {bad}")
+        return cleaned
+
+
+class PositionOut(_ReadModel):
+    id: uuid.UUID
+    signal_id: uuid.UUID
+    symbol: str
+    side: str
+    entry_price: Money
+    quantity: Money
+    remaining_quantity: Money
+    leverage: int
+    stop_loss: Money
+    take_profits: list[Money]
+    take_profits_hit: int
+    status: str
+    close_reason: str | None
+    realized_pnl: Money
+    unrealized_pnl: Money | None
+    margin: Money
+    last_mark_price: Money | None
+    last_mark_at: datetime | None
+    opened_at: datetime
+    closed_at: datetime | None
+
+
+class PositionDetailOut(PositionOut):
+    events: list[TradeEventOut]
+
+
+class ComponentStatus(BaseModel):
+    last_seen: datetime | None
+    online: bool
+
+
+class SummaryOut(BaseModel):
+    paper_trading_enabled: bool
+    live_trading_enabled: bool
+    starting_balance: Money
+    realized_pnl: Money
+    balance: Money
+    unrealized_pnl: Money
+    equity: Money
+    margin_in_use: Money
+    available_margin: Money
+    open_positions: int
+    closed_positions: int
+    wins: int
+    losses: int
+    win_rate_pct: Money | None
+    signals_24h: dict[str, int]
+    rejections_24h: dict[str, int]
+    components: dict[str, ComponentStatus]
+
+
+class SourceOut(_ReadModel):
+    id: uuid.UUID
+    kind: str
+    external_chat_id: str
+    name: str
+    enabled: bool
+    created_at: datetime
+
+
+class SourceCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    external_chat_id: str = Field(pattern=r"^-?\d{1,20}$")
+    name: str = Field(min_length=1, max_length=200)
+
+
+class SourceUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    enabled: bool | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+class CandidateChatOut(BaseModel):
+    chat_id: str
+    title: str | None
+    last_seen: datetime
+
+
+def settings_payload(row: Any, *, paper: bool, live: bool) -> SettingsOut:
+    return SettingsOut.model_validate(
+        {
+            **{f: getattr(row, f) for f in SettingsOut.model_fields if hasattr(row, f)},
+            "paper_trading_enabled": paper,
+            "live_trading_enabled": live,
+        }
+    )

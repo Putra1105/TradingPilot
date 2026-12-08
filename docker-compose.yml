@@ -64,6 +64,24 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  # Closes paper positions at SL / TP using Binance public mark prices (no API key).
+  position-monitor:
+    <<: *backend
+    restart: unless-stopped
+    command: ["python", "-m", "app.workers.position_monitor"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # Dashboard at http://localhost:8080. No login: bound to this computer only.
+  dashboard:
+    build: ./frontend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:80"
+    depends_on:
+      - api
+
   # Opt-in: docker compose --profile telegram up
   # Log in once first:  docker compose run --rm telegram-listener python -m app.cli telegram-login
   telegram-listener:

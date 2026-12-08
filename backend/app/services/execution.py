@@ -6,16 +6,16 @@ call can be resumed with the same client_order_id instead of placing a second or
 
 import logging
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.db.models import Order, Signal
-from app.domain.enums import OrderStatus, OrderType, Side, SignalStatus
-from app.domain.risk import RiskLimits, RiskViolation, build_trade_plan
+from app.db.models import Order, Position, Signal
+from app.domain.enums import OrderStatus, OrderType, PositionStatus, Side, SignalStatus
+from app.domain.risk import RiskViolation, build_trade_plan
 from app.domain.signals import ParsedSignal
 from app.exchange.base import (
     ExchangeAdapter,
@@ -25,6 +25,7 @@ from app.exchange.base import (
     OrderResult,
 )
 from app.exchange.factory import LiveTradingForbidden
+from app.services.account import TradingContext
 from app.services.events import transition
 
 logger = logging.getLogger(__name__)
@@ -104,23 +105,26 @@ def _create_pending_order(
     session: Session,
     signal: Signal,
     adapter: ExchangeAdapter,
-    limits: RiskLimits,
-    balance: Decimal,
-    max_signal_age: timedelta,
+    context: TradingContext,
     now: datetime,
 ) -> Order | None:
     if signal.status != SignalStatus.ACCEPTED:
         raise SignalNotExecutable(f"signal {signal.id} is {signal.status}, not ACCEPTED")
 
     age = now - _as_utc(signal.received_at)
-    if age > max_signal_age:
+    if age > context.max_signal_age:
         detail = f"signal is {int(age.total_seconds())}s old at execution"
         transition(session, signal, SignalStatus.FAILED, {"code": "STALE_SIGNAL", "detail": detail})
         session.commit()
         return None
 
     try:
-        plan = build_trade_plan(_parsed_from_signal(signal), limits, balance)
+        plan = build_trade_plan(
+            _parsed_from_signal(signal),
+            context.limits,
+            context.balance,
+            context.available_margin,
+        )
     except RiskViolation as exc:
         transition(session, signal, SignalStatus.FAILED, {"code": exc.code, "detail": exc.detail})
         session.commit()
@@ -152,7 +156,8 @@ def _create_pending_order(
             "notional": str(plan.notional),
             "margin": str(plan.margin),
             "risk_amount": str(plan.risk_amount),
-            "balance": str(balance),
+            "balance": str(context.balance),
+            "available_margin": str(context.available_margin),
         },
     )
     session.add(order)
@@ -164,7 +169,37 @@ def _create_pending_order(
     return order
 
 
-def _apply_result(session: Session, signal: Signal, order: Order, result: OrderResult) -> None:
+def _open_position(session: Session, order: Order, now: datetime) -> Position:
+    position = Position(
+        id=uuid.uuid4(),
+        tenant_id=order.tenant_id,
+        signal_id=order.signal_id,
+        order_id=order.id,
+        symbol=order.symbol,
+        side=order.side,
+        entry_price=order.avg_fill_price,
+        quantity=order.filled_quantity,
+        remaining_quantity=order.filled_quantity,
+        leverage=order.leverage,
+        stop_loss=order.stop_loss,
+        take_profits=list(order.take_profits),
+        take_profits_hit=0,
+        realized_pnl=Decimal(0),
+        opened_at=now,
+    )
+    transition(
+        session,
+        position,
+        PositionStatus.OPEN,
+        {"entry_price": str(position.entry_price), "quantity": str(position.quantity)},
+    )
+    session.add(position)
+    return position
+
+
+def _apply_result(
+    session: Session, signal: Signal, order: Order, result: OrderResult, now: datetime
+) -> None:
     order.exchange_order_id = result.exchange_order_id
     detail = {"exchange_order_id": result.exchange_order_id, **result.raw}
 
@@ -186,6 +221,8 @@ def _apply_result(session: Session, signal: Signal, order: Order, result: OrderR
                 "avg_fill_price": str(result.avg_fill_price),
             },
         )
+    if result.status == OrderStatus.FILLED:
+        _open_position(session, order, now)
     transition(session, signal, SignalStatus.EXECUTED, {"order_id": str(order.id)})
 
 
@@ -195,9 +232,7 @@ def execute_signal(
     tenant_id: uuid.UUID,
     signal_id: uuid.UUID,
     adapter: ExchangeAdapter,
-    limits: RiskLimits,
-    balance: Decimal,
-    max_signal_age: timedelta,
+    context: TradingContext,
     now: datetime | None = None,
 ) -> Order | None:
     """Return the signal's order, placing it if needed. Commits its own transactions.
@@ -212,9 +247,7 @@ def execute_signal(
     signal = _load_signal(session, tenant_id, signal_id)
     order = _load_order(session, tenant_id, signal_id)
     if order is None:
-        order = _create_pending_order(
-            session, signal, adapter, limits, balance, max_signal_age, now
-        )
+        order = _create_pending_order(session, signal, adapter, context, now)
         if order is None:
             return None
         signal = _load_signal(session, tenant_id, signal_id)
@@ -233,6 +266,6 @@ def execute_signal(
         session.commit()
         return order
 
-    _apply_result(session, signal, order, result)
+    _apply_result(session, signal, order, result, now)
     session.commit()
     return order

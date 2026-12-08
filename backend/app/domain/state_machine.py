@@ -1,6 +1,6 @@
 from collections.abc import Mapping
 
-from app.domain.enums import OrderStatus, SignalStatus
+from app.domain.enums import OrderStatus, PositionStatus, SignalStatus
 
 
 class InvalidTransition(Exception):
@@ -37,6 +37,14 @@ ORDER_TRANSITIONS: Mapping[str | None, frozenset[str]] = {
     OrderStatus.CANCELLED: frozenset(),
     OrderStatus.REJECTED: frozenset(),
     OrderStatus.FAILED: frozenset(),
+}
+
+
+# OPEN -> OPEN records a partial take-profit; the position stays open for the rest.
+POSITION_TRANSITIONS: Mapping[str | None, frozenset[str]] = {
+    None: frozenset({PositionStatus.OPEN}),
+    PositionStatus.OPEN: frozenset({PositionStatus.OPEN, PositionStatus.CLOSED}),
+    PositionStatus.CLOSED: frozenset(),
 }
 
 

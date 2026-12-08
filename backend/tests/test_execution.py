@@ -1,4 +1,5 @@
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -24,7 +25,7 @@ from app.services.execution import (
     execute_signal,
 )
 from app.services.ingestion import ingest_message
-from tests.helpers import BALANCE, INGESTION_CONFIG, LIMITS, make_message
+from tests.helpers import BALANCE, CONTEXT, INGESTION_CONFIG, make_message
 
 
 class ScriptedAdapter(ExchangeAdapter):
@@ -67,14 +68,13 @@ def _execute(
     balance: Decimal = BALANCE,
     now: datetime | None = None,
 ) -> Order | None:
+    context = replace(CONTEXT, balance=balance, available_margin=balance)
     return execute_signal(
         session,
         tenant_id=tenant_id,
         signal_id=signal_id,
         adapter=adapter,
-        limits=LIMITS,
-        balance=balance,
-        max_signal_age=INGESTION_CONFIG.max_signal_age,
+        context=context,
         now=now,
     )
 

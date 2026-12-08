@@ -74,7 +74,7 @@ def test_quantity_rounds_down() -> None:
         entry_high=D("3"),
         stop_loss=D("2.7"),
         take_profits=(D("4"),),
-        leverage=20,
+        leverage=5,
     )
     plan = build_trade_plan(odd, LIMITS, BALANCE)
     assert plan.quantity == D("333.33333333")
@@ -112,3 +112,47 @@ def test_rejects_non_positive_balance() -> None:
 
 def test_rejects_position_that_rounds_to_zero() -> None:
     assert _code(LONG, balance=D("0.0000001")) == "POSITION_TOO_SMALL"
+
+
+def test_rejects_stop_beyond_liquidation() -> None:
+    # 38x liquidates about 100/38 - 0.5 = 2.13% from entry; a 3% stop would never be reached.
+    signal = replace(
+        LONG,
+        entry_low=D("100"),
+        entry_high=D("100"),
+        stop_loss=D("97"),
+        take_profits=(D("105"),),
+        leverage=38,
+    )
+    assert _code(signal, limits=replace(LIMITS, max_leverage=40)) == "STOP_BEYOND_LIQUIDATION"
+
+
+def test_high_leverage_with_tight_stop_is_allowed() -> None:
+    # The real SOL signal: 38x, stop 0.97% away, inside the ~2.13% liquidation distance.
+    signal = replace(
+        LONG,
+        symbol="SOLUSDT",
+        entry_low=D("59.56"),
+        entry_high=D("59.56"),
+        stop_loss=D("58.982"),
+        take_profits=(D("59.74633"),),
+        leverage=38,
+    )
+    plan = build_trade_plan(signal, replace(LIMITS, max_leverage=40), BALANCE)
+    assert plan.leverage == 38
+    assert plan.risk_amount <= D("100")
+
+
+def test_margin_cap_uses_available_margin() -> None:
+    # Only 100 USDT free: at 10x that buys at most 1000 USDT of BTC, whatever the risk budget.
+    plan = build_trade_plan(LONG, LIMITS, BALANCE, available_margin=D("100"))
+    assert plan.margin <= D("100")
+    assert plan.quantity == (D("100") * 10 / D("65250")).quantize(
+        D("0.00000001"), rounding="ROUND_DOWN"
+    )
+
+
+def test_no_free_margin_is_rejected() -> None:
+    with pytest.raises(RiskViolation) as info:
+        build_trade_plan(LONG, LIMITS, BALANCE, available_margin=D("0"))
+    assert info.value.code == "INSUFFICIENT_MARGIN"

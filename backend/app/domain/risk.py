@@ -8,6 +8,8 @@ from app.domain.signals import ParsedSignal
 
 QUANTITY_STEP = Decimal("0.00000001")
 HUNDRED = Decimal(100)
+# Allowance subtracted from 100/leverage when estimating the liquidation distance.
+MAINTENANCE_MARGIN_PCT = Decimal("0.5")
 
 
 class RiskViolation(Exception):
@@ -59,7 +61,23 @@ def validate_price_levels(signal: ParsedSignal) -> None:
             raise RiskViolation("TAKE_PROFIT_ORDER", "SHORT take profits must strictly decrease")
 
 
-def build_trade_plan(signal: ParsedSignal, limits: RiskLimits, balance: Decimal) -> TradePlan:
+def approx_liquidation_distance_pct(leverage: int) -> Decimal:
+    """Rough isolated-margin liquidation distance from entry, in percent.
+
+    The real figure depends on Binance's maintenance-margin tier. Subtracting a fixed
+    allowance errs on the side of rejecting a signal.
+    """
+    return HUNDRED / leverage - MAINTENANCE_MARGIN_PCT
+
+
+def build_trade_plan(
+    signal: ParsedSignal,
+    limits: RiskLimits,
+    balance: Decimal,
+    available_margin: Decimal | None = None,
+) -> TradePlan:
+    """Size a position. balance sets the risk budget; available_margin (balance minus margin
+    held by open positions) caps the margin. It defaults to the whole balance."""
     if balance <= 0:
         raise RiskViolation("INSUFFICIENT_BALANCE", "account balance must be positive")
     if limits.allowed_symbols is not None and signal.symbol not in limits.allowed_symbols:
@@ -81,10 +99,21 @@ def build_trade_plan(signal: ParsedSignal, limits: RiskLimits, balance: Decimal)
             "STOP_LOSS_TOO_WIDE",
             f"stop is {stop_distance_pct:.2f}% away, limit {limits.max_stop_loss_distance_pct}%",
         )
+    liquidation_pct = approx_liquidation_distance_pct(leverage)
+    if stop_distance_pct >= liquidation_pct:
+        raise RiskViolation(
+            "STOP_BEYOND_LIQUIDATION",
+            f"stop is {stop_distance_pct:.2f}% away but {leverage}x liquidates at about "
+            f"{liquidation_pct:.2f}%",
+        )
+
+    margin_available = balance if available_margin is None else available_margin
+    if margin_available <= 0:
+        raise RiskViolation("INSUFFICIENT_MARGIN", "no free margin: open positions hold it all")
 
     risk_budget = balance * limits.risk_per_trade_pct / HUNDRED
     quantity_by_risk = risk_budget / stop_distance
-    quantity_by_margin = balance * leverage / entry
+    quantity_by_margin = margin_available * leverage / entry
     # Capping by available margin can only lower the risk taken, never raise it.
     quantity = min(quantity_by_risk, quantity_by_margin).quantize(
         QUANTITY_STEP, rounding=ROUND_DOWN

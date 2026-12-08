@@ -16,14 +16,16 @@ Limit = Annotated[int, Query(ge=1, le=200)]
 
 
 @router.get("/signals", response_model=list[SignalOut])
-def list_signals(db: DbSession, tenant_id: TenantId, limit: Limit = 50) -> list[Signal]:
-    stmt = (
-        select(Signal)
-        .where(Signal.tenant_id == tenant_id)
-        .order_by(Signal.received_at.desc())
-        .limit(limit)
-    )
-    return list(db.scalars(stmt))
+def list_signals(
+    db: DbSession,
+    tenant_id: TenantId,
+    limit: Limit = 50,
+    signal_status: Annotated[str | None, Query(alias="status", max_length=32)] = None,
+) -> list[Signal]:
+    stmt = select(Signal).where(Signal.tenant_id == tenant_id)
+    if signal_status:
+        stmt = stmt.where(Signal.status == signal_status)
+    return list(db.scalars(stmt.order_by(Signal.received_at.desc()).limit(limit)))
 
 
 @router.get("/signals/{signal_id}", response_model=SignalDetailOut)

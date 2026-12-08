@@ -140,3 +140,56 @@ class TradeEvent(Base):
     to_state: Mapped[str] = mapped_column(String(32))
     payload: Mapped[dict[str, Any] | None] = mapped_column(JsonType)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class TenantSettings(TimestampMixin, Base):
+    """Risk and paper-account settings a tenant can change from the dashboard.
+
+    Created from the environment defaults on first use. Live trading is not a setting here
+    and never will be: it is fixed off in the environment and the code.
+    """
+
+    __tablename__ = "tenant_settings"
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True
+    )
+    paper_starting_balance: Mapped[Decimal] = mapped_column(DecimalType())
+    risk_per_trade_pct: Mapped[Decimal] = mapped_column(DecimalType())
+    max_leverage: Mapped[int] = mapped_column(Integer)
+    default_leverage: Mapped[int] = mapped_column(Integer)
+    max_stop_loss_distance_pct: Mapped[Decimal] = mapped_column(DecimalType())
+    max_signal_age_seconds: Mapped[int] = mapped_column(Integer)
+    # Empty list means any USDT symbol.
+    allowed_symbols: Mapped[list[str]] = mapped_column(JsonType)
+
+
+class Position(TimestampMixin, Base):
+    """A paper position opened by a filled entry order and closed by stop loss / take profit."""
+
+    __tablename__ = "positions"
+    __table_args__ = (
+        UniqueConstraint("order_id", name="uq_positions_order_id"),
+        Index("ix_positions_tenant_status", "tenant_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    signal_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("signals.id", ondelete="RESTRICT"))
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id", ondelete="RESTRICT"))
+    symbol: Mapped[str] = mapped_column(String(32))
+    side: Mapped[str] = mapped_column(String(8))
+    entry_price: Mapped[Decimal] = mapped_column(DecimalType())
+    quantity: Mapped[Decimal] = mapped_column(DecimalType())
+    remaining_quantity: Mapped[Decimal] = mapped_column(DecimalType())
+    leverage: Mapped[int] = mapped_column(Integer)
+    stop_loss: Mapped[Decimal] = mapped_column(DecimalType())
+    take_profits: Mapped[list[str]] = mapped_column(JsonType)
+    take_profits_hit: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(16))
+    close_reason: Mapped[str | None] = mapped_column(String(32))
+    realized_pnl: Mapped[Decimal] = mapped_column(DecimalType(), default=Decimal(0))
+    last_mark_price: Mapped[Decimal | None] = mapped_column(DecimalType())
+    last_mark_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

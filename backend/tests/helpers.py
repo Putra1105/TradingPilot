@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from app.domain.risk import RiskLimits
 from app.schemas.messages import IncomingSignalMessage
+from app.services.account import TradingContext
 from app.services.ingestion import IngestionConfig
 
 CHAT_ID = "-100123"
@@ -22,6 +23,13 @@ INGESTION_CONFIG = IngestionConfig(
     duplicate_window=timedelta(minutes=10),
     max_signal_length=4000,
     max_signal_age=timedelta(minutes=5),
+)
+
+CONTEXT = TradingContext(
+    limits=LIMITS,
+    balance=BALANCE,
+    available_margin=BALANCE,
+    max_signal_age=INGESTION_CONFIG.max_signal_age,
 )
 
 VALID_LONG = """\U0001f680 #BTCUSDT LONG

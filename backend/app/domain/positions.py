@@ -1,0 +1,115 @@
+"""Paper position lifecycle: which stop-loss / take-profit fills a mark price triggers.
+
+Take-profit policy: the position is split equally across all targets (the last target takes
+any rounding remainder). Each target hit closes its share; a stop-loss closes everything that
+is left. Fills are assumed at the level price itself (no slippage, no fees): see ADR 0003.
+"""
+
+from dataclasses import dataclass
+from decimal import ROUND_DOWN, Decimal
+from enum import StrEnum
+
+from app.domain.enums import Side
+from app.domain.risk import QUANTITY_STEP
+
+
+class CloseReason(StrEnum):
+    TAKE_PROFIT = "TAKE_PROFIT"
+    STOP_LOSS = "STOP_LOSS"
+
+
+@dataclass(frozen=True, slots=True)
+class PositionSnapshot:
+    side: Side
+    entry_price: Decimal
+    quantity: Decimal
+    remaining_quantity: Decimal
+    stop_loss: Decimal
+    take_profits: tuple[Decimal, ...]
+    take_profits_hit: int
+
+
+@dataclass(frozen=True, slots=True)
+class Fill:
+    reason: CloseReason
+    price: Decimal
+    quantity: Decimal
+    pnl: Decimal
+    target_index: int | None = None  # 0-based take-profit index; None for stop loss
+
+
+def pnl(side: Side, entry: Decimal, exit_price: Decimal, quantity: Decimal) -> Decimal:
+    move = exit_price - entry if side is Side.LONG else entry - exit_price
+    return move * quantity
+
+
+def split_quantity(quantity: Decimal, parts: int) -> list[Decimal]:
+    """Equal shares rounded down to the quantity step; the last share takes the remainder."""
+    if parts < 1:
+        raise ValueError("parts must be >= 1")
+    share = (quantity / parts).quantize(QUANTITY_STEP, rounding=ROUND_DOWN)
+    shares = [share] * (parts - 1)
+    shares.append(quantity - share * (parts - 1))
+    return shares
+
+
+def _stop_hit(snapshot: PositionSnapshot, mark: Decimal) -> bool:
+    if snapshot.side is Side.LONG:
+        return mark <= snapshot.stop_loss
+    return mark >= snapshot.stop_loss
+
+
+def _target_hit(snapshot: PositionSnapshot, target: Decimal, mark: Decimal) -> bool:
+    if snapshot.side is Side.LONG:
+        return mark >= target
+    return mark <= target
+
+
+def evaluate_mark_price(snapshot: PositionSnapshot, mark: Decimal) -> list[Fill]:
+    """Fills triggered by one mark price. Empty when nothing is hit or nothing is left.
+
+    One price cannot be past both the stop and a target, because they sit on opposite sides
+    of the entry, so a single sample is never ambiguous.
+    """
+    remaining = snapshot.remaining_quantity
+    if remaining <= 0:
+        return []
+
+    if _stop_hit(snapshot, mark):
+        price = snapshot.stop_loss
+        return [
+            Fill(
+                reason=CloseReason.STOP_LOSS,
+                price=price,
+                quantity=remaining,
+                pnl=pnl(snapshot.side, snapshot.entry_price, price, remaining),
+            )
+        ]
+
+    targets = snapshot.take_profits
+    shares = split_quantity(snapshot.quantity, len(targets))
+    fills: list[Fill] = []
+    index = snapshot.take_profits_hit
+    while index < len(targets) and remaining > 0 and _target_hit(snapshot, targets[index], mark):
+        quantity = remaining if index == len(targets) - 1 else min(shares[index], remaining)
+        price = targets[index]
+        fills.append(
+            Fill(
+                reason=CloseReason.TAKE_PROFIT,
+                price=price,
+                quantity=quantity,
+                pnl=pnl(snapshot.side, snapshot.entry_price, price, quantity),
+                target_index=index,
+            )
+        )
+        remaining -= quantity
+        index += 1
+    return fills
+
+
+def unrealized_pnl(
+    side: Side, entry: Decimal, mark: Decimal | None, remaining: Decimal
+) -> Decimal | None:
+    if mark is None or remaining <= 0:
+        return None
+    return pnl(side, entry, mark, remaining)

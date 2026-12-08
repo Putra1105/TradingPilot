@@ -18,12 +18,14 @@ backend/
     db/          SQLAlchemy 2 models, Decimal column type, session
     services/    ingestion (validate + store) and execution (idempotent order placement)
     api/         FastAPI, read-only views, no trading logic
-    workers/     Redis queue consumer that ingests and executes
+    workers/     signal worker (ingest + execute) and position monitor (SL/TP + PnL)
     telegram/    read-only listener on your own Telegram account (Telethon)
     cli.py       admin: tenants, trusted chats, Telegram login, chat list
   alembic/       migrations
   tests/
-docker-compose.yml   postgres 16, redis, migrate, api, worker, telegram-listener (opt-in)
+frontend/        Angular dashboard, served by nginx (proxies /api to the backend)
+docker-compose.yml   postgres 16, redis, migrate, api, worker, position-monitor, dashboard,
+                     telegram-listener (opt-in)
 ```
 
 ## Signal flow
@@ -43,6 +45,16 @@ docker-compose.yml   postgres 16, redis, migrate, api, worker, telegram-listener
 6. Execution commits a PENDING order before calling the exchange, using a deterministic
    `client_order_id` (one order per signal), then records SUBMITTED/FILLED. Every state
    change writes a `trade_events` row.
+7. A filled order opens a paper **position**. The position monitor polls Binance USD-M
+   Futures public mark prices (no API key) every `POSITION_POLL_SECONDS`.
+   - The position is split equally across the take-profit targets. Each target hit closes
+     its share at the target price.
+   - A stop-loss hit closes whatever is left at the stop price.
+   - Realized PnL updates the paper balance, which sizes the next trade.
+
+Risk limits (max leverage, risk %, stop distance, signal age, symbol allow list, starting
+balance) are per tenant and editable in the dashboard. The `.env` values are only the
+defaults used when a tenant's settings are first created. Live trading is not a setting.
 
 Accepted signal format:
 
@@ -75,8 +87,20 @@ docker compose run --rm api python -m app.cli add-tenant "Personal"
 docker compose run --rm api python -m app.cli add-source <tenant-id> <telegram-chat-id> "Group name"
 ```
 
-API: http://localhost:8000/docs. Send the tenant as the `X-Tenant-ID` header. This is a
-placeholder until real authentication exists, and must not be exposed publicly.
+**Dashboard: http://localhost:8080.** Enter your tenant id once. It is stored in that
+browser.
+
+| Page | Shows |
+|---|---|
+| Ringkasan | Equity, balance, realized and unrealized PnL, win rate, margin, system status |
+| Posisi Berjalan | Open positions with live mark price, PnL, targets hit and audit trail |
+| Riwayat Trade | Closed trades with PnL and close reason |
+| Sinyal | Every signal, including rejected ones with the reason |
+| Pengaturan | Risk limits and trusted Telegram groups, including groups the listener has seen |
+
+API: http://localhost:8000/docs. Send the tenant as the `X-Tenant-ID` header. Neither the
+dashboard nor the API has a login yet. Both are bound to 127.0.0.1 and must not be exposed
+publicly.
 
 ## Telegram listener (your own account)
 
@@ -137,9 +161,10 @@ Tests use in-memory SQLite. PostgreSQL 16 is the production database.
 
 ## Known gaps
 
-- The paper balance is the static `PAPER_STARTING_BALANCE_USDT`. There is no per-tenant
-  account or PnL tracking yet.
-- The paper adapter fills limit orders instantly at the limit price. There is no price feed,
-  and no stop-loss/take-profit exit simulation.
+- Entry fills instantly at the signal's entry price. Exits fill exactly at the SL/TP level.
+  No fees, slippage or funding are applied.
+- Prices are polled, so a wick that touches a level and reverses within one poll interval
+  is missed. Liquidation is only estimated (risk check `STOP_BEYOND_LIQUIDATION`).
+- Positions cannot be closed manually from the dashboard.
+- Orders filled before migration 0002 have no position record.
 - Tenant resolution comes from a header, with no authentication.
-- No Angular frontend yet.

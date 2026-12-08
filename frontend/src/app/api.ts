@@ -1,0 +1,74 @@
+import { HttpClient, HttpParams } from '@angular/common/http';
+import { inject, Injectable } from '@angular/core';
+import { Observable } from 'rxjs';
+
+import {
+  CandidateChat,
+  Position,
+  PositionDetail,
+  SettingsUpdate,
+  Signal,
+  SignalDetail,
+  Source,
+  Summary,
+  TradeEvent,
+  TradingSettings,
+} from './models';
+
+@Injectable({ providedIn: 'root' })
+export class Api {
+  private readonly http = inject(HttpClient);
+
+  summary(): Observable<Summary> {
+    return this.http.get<Summary>('/api/v1/summary');
+  }
+
+  positions(status: 'OPEN' | 'CLOSED', limit = 200): Observable<Position[]> {
+    const params = new HttpParams().set('status', status).set('limit', limit);
+    return this.http.get<Position[]>('/api/v1/positions', { params });
+  }
+
+  position(id: string): Observable<PositionDetail> {
+    return this.http.get<PositionDetail>(`/api/v1/positions/${id}`);
+  }
+
+  signals(status?: string, limit = 200): Observable<Signal[]> {
+    let params = new HttpParams().set('limit', limit);
+    if (status) {
+      params = params.set('status', status);
+    }
+    return this.http.get<Signal[]>('/api/v1/signals', { params });
+  }
+
+  signal(id: string): Observable<SignalDetail> {
+    return this.http.get<SignalDetail>(`/api/v1/signals/${id}`);
+  }
+
+  settings(): Observable<TradingSettings> {
+    return this.http.get<TradingSettings>('/api/v1/settings');
+  }
+
+  updateSettings(changes: SettingsUpdate): Observable<TradingSettings> {
+    return this.http.put<TradingSettings>('/api/v1/settings', changes);
+  }
+
+  settingsHistory(): Observable<TradeEvent[]> {
+    return this.http.get<TradeEvent[]>('/api/v1/settings/history');
+  }
+
+  sources(): Observable<Source[]> {
+    return this.http.get<Source[]>('/api/v1/sources');
+  }
+
+  addSource(chatId: string, name: string): Observable<Source> {
+    return this.http.post<Source>('/api/v1/sources', { external_chat_id: chatId, name });
+  }
+
+  updateSource(id: string, changes: { enabled?: boolean; name?: string }): Observable<Source> {
+    return this.http.patch<Source>(`/api/v1/sources/${id}`, changes);
+  }
+
+  candidates(): Observable<CandidateChat[]> {
+    return this.http.get<CandidateChat[]>('/api/v1/sources/candidates');
+  }
+}

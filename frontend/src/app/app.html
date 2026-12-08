@@ -1,0 +1,51 @@
+@if (tenant.tenantId(); as tenantId) {
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="logo">TP</span>
+        <div>
+          <div class="brand-name">TradePilot</div>
+          <div class="mode-badge">PAPER TRADING</div>
+        </div>
+      </div>
+      <nav>
+        @for (item of nav; track item.path) {
+          <a [routerLink]="item.path" routerLinkActive="active">
+            <span class="icon" aria-hidden="true">{{ item.icon }}</span>{{ item.label }}
+          </a>
+        }
+      </nav>
+      <div class="sidebar-footer">
+        <div class="muted small">Tenant</div>
+        <code class="tenant-id" [title]="tenantId">{{ tenantId.slice(0, 8) }}…</code>
+        <button class="link" type="button" (click)="tenant.clear()">Ganti tenant</button>
+      </div>
+    </aside>
+    <main class="content">
+      <router-outlet />
+    </main>
+  </div>
+} @else {
+  <div class="gate">
+    <form class="card gate-card" (ngSubmit)="saveTenant()">
+      <span class="logo big">TP</span>
+      <h1>TradePilot</h1>
+      <p class="muted">
+        Masukkan Tenant ID Anda. ID ini dicetak oleh <code>python -m app.cli add-tenant</code>
+        dan juga ada di <code>.env</code> sebagai <code>TELEGRAM_TENANT_ID</code>.
+      </p>
+      <input
+        name="tenant"
+        autocomplete="off"
+        placeholder="3cac4d66-ae35-43b4-905f-d7d55394e401"
+        [ngModel]="tenantInput()"
+        (ngModelChange)="tenantInput.set($event)"
+      />
+      @if (tenantError()) {
+        <p class="error">{{ tenantError() }}</p>
+      }
+      <button class="primary" type="submit">Buka dashboard</button>
+      <p class="muted small">Disimpan di browser ini saja. Dashboard ini tanpa login: buka hanya dari komputer Anda.</p>
+    </form>
+  </div>
+}
