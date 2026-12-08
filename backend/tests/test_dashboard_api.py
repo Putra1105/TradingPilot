@@ -95,6 +95,10 @@ def test_summary_with_open_and_closed_trades(
     redis.values[LISTENER_HEARTBEAT_KEY] = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
 
     body = client.get("/api/v1/summary", headers=_headers(tenant)).json()
+    [position_out] = client.get("/api/v1/positions?status=OPEN", headers=_headers(tenant)).json()
+    # ROE: unrealized 30 on the 261 margin still held; realized 30 on the 522 initial margin.
+    assert D(position_out["unrealized_pnl_pct"]) == D("11.49")
+    assert D(position_out["realized_pnl_pct"]) == D("5.75")
     assert body["paper_trading_enabled"] is True and body["live_trading_enabled"] is False
     assert D(body["starting_balance"]) == D("10000")
     assert D(body["realized_pnl"]) == D("30")
@@ -102,6 +106,9 @@ def test_summary_with_open_and_closed_trades(
     # Unrealized on the 0.04 left at mark 66000: (66000 - 65250) * 0.04 = 30.
     assert D(body["unrealized_pnl"]) == D("30")
     assert D(body["equity"]) == D("10060")
+    assert D(body["realized_pnl_pct"]) == D("0.30")  # 30 of the 10000 starting balance
+    assert D(body["unrealized_pnl_pct"]) == D("0.30")  # 30 of the 10030 balance
+    assert D(body["equity_change_pct"]) == D("0.60")  # 10060 vs 10000
     assert D(body["margin_in_use"]) == D("261")  # 0.04 * 65250 / 10
     assert body["open_positions"] == 1 and body["closed_positions"] == 0
     assert body["win_rate_pct"] is None

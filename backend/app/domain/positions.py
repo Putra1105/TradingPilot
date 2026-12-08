@@ -6,7 +6,7 @@ is left. Fills are assumed at the level price itself (no slippage, no fees): see
 """
 
 from dataclasses import dataclass
-from decimal import ROUND_DOWN, Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 from enum import StrEnum
 
 from app.domain.enums import Side
@@ -113,3 +113,17 @@ def unrealized_pnl(
     if mark is None or remaining <= 0:
         return None
     return pnl(side, entry, mark, remaining)
+
+
+PCT_STEP = Decimal("0.01")
+
+
+def pnl_pct(value: Decimal | None, base: Decimal) -> Decimal | None:
+    """value as a percentage of base, to 0.01 %. None when there is nothing to compare."""
+    if value is None or base <= 0:
+        return None
+    return (value / base * 100).quantize(PCT_STEP, rounding=ROUND_HALF_UP)
+
+
+def initial_margin(quantity: Decimal, entry_price: Decimal, leverage: int) -> Decimal:
+    return quantity * entry_price / leverage

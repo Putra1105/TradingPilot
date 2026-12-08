@@ -29,7 +29,7 @@ from app.core.status import (
 )
 from app.db.models import Position, Signal, SignalSource, TradeEvent
 from app.domain.enums import PositionStatus, Side, SourceKind
-from app.domain.positions import unrealized_pnl
+from app.domain.positions import initial_margin, pnl_pct, unrealized_pnl
 from app.schemas.api import TradeEventOut
 from app.schemas.dashboard import (
     CandidateChatOut,
@@ -81,7 +81,13 @@ def _position_out(position: Position) -> PositionOut:
         if position.status == PositionStatus.OPEN
         else None
     )
-    data["margin"] = position.remaining_quantity * position.entry_price / position.leverage
+    margin = initial_margin(position.remaining_quantity, position.entry_price, position.leverage)
+    data["margin"] = margin
+    data["unrealized_pnl_pct"] = pnl_pct(data["unrealized_pnl"], margin)
+    data["realized_pnl_pct"] = pnl_pct(
+        position.realized_pnl,
+        initial_margin(position.quantity, position.entry_price, position.leverage),
+    )
     return PositionOut.model_validate(data)
 
 
@@ -131,9 +137,14 @@ def summary(db: DbSession, tenant_id: TenantId, settings: AppSettings, redis: Re
         live_trading_enabled=settings.live_trading_enabled,
         starting_balance=row.paper_starting_balance,
         realized_pnl=realized,
+        realized_pnl_pct=pnl_pct(realized, row.paper_starting_balance),
         balance=balance,
         unrealized_pnl=unrealized,
+        unrealized_pnl_pct=pnl_pct(unrealized, balance),
         equity=balance + unrealized,
+        equity_change_pct=pnl_pct(
+            balance + unrealized - row.paper_starting_balance, row.paper_starting_balance
+        ),
         margin_in_use=used,
         available_margin=balance - used,
         open_positions=len(opened),

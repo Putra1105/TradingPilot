@@ -1,7 +1,7 @@
 import { Component, computed, inject, signal } from '@angular/core';
 
 import { Api } from '../api';
-import { dateTime, duration, errorText, pnlClass, poll, price, signed } from '../format';
+import { dateTime, duration, errorText, pct, pnlClass, poll, price, signed } from '../format';
 import { Position } from '../models';
 import { PositionDetailView } from './position-detail';
 
@@ -12,7 +12,7 @@ import { PositionDetailView } from './position-detail';
     <div class="page-head">
       <div>
         <h1>Riwayat Trade</h1>
-        <div class="muted">Posisi paper yang sudah ditutup oleh TP atau SL.</div>
+        <div class="muted">Posisi paper yang sudah ditutup oleh TP atau SL. ROE = PnL ÷ margin awal.</div>
       </div>
       <div class="tabs">
         @for (f of filters; track f.value) {
@@ -33,9 +33,9 @@ import { PositionDetailView } from './position-detail';
           <table>
             <thead>
               <tr>
-                <th>Ditutup</th><th>Simbol</th><th>Arah</th><th class="num">Entry</th>
-                <th class="num">Ukuran</th><th>Target kena</th><th>Alasan tutup</th>
-                <th class="num">PnL</th><th>Durasi</th>
+                <th>Ditutup</th><th>Simbol</th><th>Arah</th><th class="num">PnL</th>
+                <th class="num">ROE</th><th>Alasan tutup</th><th class="num">Entry</th>
+                <th class="num">Ukuran</th><th>Target kena</th><th>Durasi</th>
               </tr>
             </thead>
             <tbody>
@@ -44,16 +44,17 @@ import { PositionDetailView } from './position-detail';
                   <td>{{ dateTime(p.closed_at) }}</td>
                   <td><strong>{{ p.symbol }}</strong> <span class="muted small">{{ p.leverage }}x</span></td>
                   <td><span class="badge" [class.long]="p.side === 'LONG'" [class.short]="p.side === 'SHORT'">{{ p.side }}</span></td>
+                  <td class="num" [class]="pnlClass(p.realized_pnl)"><strong>{{ signed(p.realized_pnl) }}</strong></td>
+                  <td class="num" [class]="pnlClass(p.realized_pnl_pct)">{{ pct(p.realized_pnl_pct) }}</td>
+                  <td><span class="badge" [class]="p.close_reason ?? ''">{{ p.close_reason === 'STOP_LOSS' ? 'Stop loss' : 'Take profit' }}</span></td>
                   <td class="num">{{ price(p.entry_price) }}</td>
                   <td class="num">{{ price(p.quantity) }}</td>
                   <td>{{ p.take_profits_hit }}/{{ p.take_profits.length }}</td>
-                  <td><span class="badge" [class]="p.close_reason ?? ''">{{ p.close_reason === 'STOP_LOSS' ? 'Stop loss' : 'Take profit' }}</span></td>
-                  <td class="num" [class]="pnlClass(p.realized_pnl)"><strong>{{ signed(p.realized_pnl) }}</strong></td>
                   <td>{{ duration(p.opened_at, p.closed_at) }}</td>
                 </tr>
                 @if (selected() === p.id) {
                   <tr>
-                    <td colspan="9"><app-position-detail [positionId]="p.id" /></td>
+                    <td colspan="10"><app-position-detail [positionId]="p.id" /></td>
                   </tr>
                 }
               }
@@ -93,6 +94,7 @@ export class History {
 
   protected readonly price = price;
   protected readonly signed = signed;
+  protected readonly pct = pct;
   protected readonly pnlClass = pnlClass;
   protected readonly dateTime = dateTime;
   protected readonly duration = duration;

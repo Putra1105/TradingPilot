@@ -2,7 +2,7 @@ import { Component, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
 import { Api } from '../api';
-import { dateTime, errorText, money, pnlClass, poll, price, reason, signed } from '../format';
+import { dateTime, errorText, money, pct, pnlClass, poll, price, reason, signed } from '../format';
 import { Position, Summary } from '../models';
 
 @Component({
@@ -29,7 +29,10 @@ import { Position, Summary } from '../models';
         <div class="card stat">
           <div class="label">Equity</div>
           <div class="value">{{ money(s.equity) }} <span class="small muted">USDT</span></div>
-          <div class="sub">Saldo + PnL berjalan</div>
+          <div class="sub">
+            <span [class]="pnlClass(s.equity_change_pct)">{{ pct(s.equity_change_pct) }}</span>
+            dari saldo awal
+          </div>
         </div>
         <div class="card stat">
           <div class="label">Saldo paper</div>
@@ -38,13 +41,19 @@ import { Position, Summary } from '../models';
         </div>
         <div class="card stat">
           <div class="label">PnL terealisasi</div>
-          <div class="value" [class]="pnlClass(s.realized_pnl)">{{ signed(s.realized_pnl) }}</div>
-          <div class="sub">{{ s.closed_positions }} trade selesai</div>
+          <div class="value" [class]="pnlClass(s.realized_pnl)">
+            {{ signed(s.realized_pnl) }}
+            <span class="pct">{{ pct(s.realized_pnl_pct) }}</span>
+          </div>
+          <div class="sub">{{ s.closed_positions }} trade selesai · % dari saldo awal</div>
         </div>
         <div class="card stat">
           <div class="label">PnL berjalan</div>
-          <div class="value" [class]="pnlClass(s.unrealized_pnl)">{{ signed(s.unrealized_pnl) }}</div>
-          <div class="sub">{{ s.open_positions }} posisi terbuka</div>
+          <div class="value" [class]="pnlClass(s.unrealized_pnl)">
+            {{ signed(s.unrealized_pnl) }}
+            <span class="pct">{{ pct(s.unrealized_pnl_pct) }}</span>
+          </div>
+          <div class="sub">{{ s.open_positions }} posisi terbuka · % dari saldo</div>
         </div>
         <div class="card stat">
           <div class="label">Win rate</div>
@@ -115,7 +124,9 @@ import { Position, Summary } from '../models';
                     <td><span class="badge" [class.long]="p.side === 'LONG'" [class.short]="p.side === 'SHORT'">{{ p.side }}</span></td>
                     <td class="num">{{ price(p.entry_price) }}</td>
                     <td class="num">{{ price(p.last_mark_price) }}</td>
-                    <td class="num" [class]="pnlClass(p.unrealized_pnl)">{{ signed(p.unrealized_pnl) }}</td>
+                    <td class="num" [class]="pnlClass(p.unrealized_pnl)">
+                      {{ signed(p.unrealized_pnl) }} <span class="small">({{ pct(p.unrealized_pnl_pct) }})</span>
+                    </td>
                     <td>{{ dateTime(p.opened_at) }}</td>
                   </tr>
                 }
@@ -131,6 +142,7 @@ import { Position, Summary } from '../models';
     }
   `,
   styles: `
+    .pct { font-size: 14px; font-weight: 600; margin-left: 4px; }
     .two { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); margin-bottom: 18px; }
     .status-list, .plain { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
     .chips { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -147,6 +159,7 @@ export class Overview {
 
   protected readonly money = money;
   protected readonly signed = signed;
+  protected readonly pct = pct;
   protected readonly price = price;
   protected readonly pnlClass = pnlClass;
   protected readonly dateTime = dateTime;

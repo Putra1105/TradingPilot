@@ -72,7 +72,11 @@ class PositionOut(_ReadModel):
     status: str
     close_reason: str | None
     realized_pnl: Money
+    # ROE, as Binance shows it: PnL as a % of margin. Realized uses the initial margin,
+    # unrealized the margin still held by the open remainder.
+    realized_pnl_pct: Money | None
     unrealized_pnl: Money | None
+    unrealized_pnl_pct: Money | None
     margin: Money
     last_mark_price: Money | None
     last_mark_at: datetime | None
@@ -94,9 +98,12 @@ class SummaryOut(BaseModel):
     live_trading_enabled: bool
     starting_balance: Money
     realized_pnl: Money
+    realized_pnl_pct: Money | None  # of the starting balance
     balance: Money
     unrealized_pnl: Money
+    unrealized_pnl_pct: Money | None  # of the current balance
     equity: Money
+    equity_change_pct: Money | None  # equity versus the starting balance
     margin_in_use: Money
     available_margin: Money
     open_positions: int

@@ -1,7 +1,7 @@
 import { Component, inject, signal } from '@angular/core';
 
 import { Api } from '../api';
-import { dateTime, duration, errorText, money, pnlClass, poll, price, signed } from '../format';
+import { dateTime, duration, errorText, money, pct, pnlClass, poll, price, signed } from '../format';
 import { Position } from '../models';
 import { PositionDetailView } from './position-detail';
 
@@ -14,7 +14,7 @@ import { PositionDetailView } from './position-detail';
         <h1>Posisi Berjalan</h1>
         <div class="muted">
           Harga mark Binance Futures · diperbarui tiap 3 detik. TP menutup bagian yang sama besar,
-          SL menutup sisanya.
+          SL menutup sisanya. PnL % = ROE (PnL ÷ margin), seperti di Binance.
         </div>
       </div>
     </div>
@@ -40,8 +40,14 @@ import { PositionDetailView } from './position-detail';
                 <tr class="clickable" [class.selected]="selected() === p.id" (click)="toggle(p.id)">
                   <td><strong>{{ p.symbol }}</strong> <span class="muted small">{{ p.leverage }}x</span></td>
                   <td><span class="badge" [class.long]="p.side === 'LONG'" [class.short]="p.side === 'SHORT'">{{ p.side }}</span></td>
-                  <td class="num" [class]="pnlClass(p.unrealized_pnl)"><strong>{{ signed(p.unrealized_pnl) }}</strong></td>
-                  <td class="num" [class]="pnlClass(p.realized_pnl)">{{ signed(p.realized_pnl) }}</td>
+                  <td class="num" [class]="pnlClass(p.unrealized_pnl)">
+                    <strong>{{ signed(p.unrealized_pnl) }}</strong>
+                    <div class="small">{{ pct(p.unrealized_pnl_pct) }}</div>
+                  </td>
+                  <td class="num" [class]="pnlClass(p.realized_pnl)">
+                    {{ signed(p.realized_pnl) }}
+                    <div class="small">{{ pct(p.realized_pnl_pct) }}</div>
+                  </td>
                   <td class="num">{{ price(p.entry_price) }}</td>
                   <td class="num">{{ price(p.last_mark_price) }}</td>
                   <td class="num">{{ price(p.stop_loss) }}</td>
@@ -84,6 +90,7 @@ export class OpenPositions {
   protected readonly money = money;
   protected readonly price = price;
   protected readonly signed = signed;
+  protected readonly pct = pct;
   protected readonly pnlClass = pnlClass;
   protected readonly dateTime = dateTime;
   protected readonly duration = duration;

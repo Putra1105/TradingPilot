@@ -34,6 +34,11 @@ export function signed(value: string | null | undefined, maxDecimals = 2): strin
   return value.startsWith('-') || isZero(value) ? text : `+${text}`;
 }
 
+/** Signed percentage, e.g. "+12,5%". The API computes it; this only formats. */
+export function pct(value: string | null | undefined): string {
+  return value === null || value === undefined ? '–' : `${signed(value, 2)}%`;
+}
+
 export function isZero(value: string): boolean {
   return /^-?0*(\.0*)?$/.test(value);
 }

@@ -85,3 +85,14 @@ def test_unrealized_pnl() -> None:
     assert unrealized_pnl(Side.LONG, D("100"), D("102"), D("10")) == D("20")
     assert unrealized_pnl(Side.SHORT, D("100"), D("102"), D("10")) == D("-20")
     assert unrealized_pnl(Side.LONG, D("100"), None, D("10")) is None
+
+
+def test_pnl_pct_is_roe_on_margin() -> None:
+    from app.domain.positions import initial_margin, pnl_pct
+
+    margin = initial_margin(D("0.08"), D("65250"), 10)  # 522 USDT
+    assert margin == D("522")
+    assert pnl_pct(D("100"), margin) == D("19.16")  # 100 / 522
+    assert pnl_pct(D("-50"), margin) == D("-9.58")
+    assert pnl_pct(None, margin) is None
+    assert pnl_pct(D("5"), D("0")) is None

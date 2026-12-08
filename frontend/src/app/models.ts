@@ -13,9 +13,12 @@ export interface Summary {
   live_trading_enabled: boolean;
   starting_balance: Decimal;
   realized_pnl: Decimal;
+  realized_pnl_pct: Decimal | null;
   balance: Decimal;
   unrealized_pnl: Decimal;
+  unrealized_pnl_pct: Decimal | null;
   equity: Decimal;
+  equity_change_pct: Decimal | null;
   margin_in_use: Decimal;
   available_margin: Decimal;
   open_positions: number;
@@ -53,7 +56,9 @@ export interface Position {
   status: 'OPEN' | 'CLOSED';
   close_reason: string | null;
   realized_pnl: Decimal;
+  realized_pnl_pct: Decimal | null;
   unrealized_pnl: Decimal | null;
+  unrealized_pnl_pct: Decimal | null;
   margin: Decimal;
   last_mark_price: Decimal | null;
   last_mark_at: string | null;
