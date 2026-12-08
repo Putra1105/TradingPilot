@@ -1,0 +1,22 @@
+from dataclasses import dataclass
+from decimal import Decimal
+
+from app.domain.enums import Side
+
+
+@dataclass(frozen=True, slots=True)
+class ParsedSignal:
+    """A structurally valid trading signal. Price levels are not yet risk-checked."""
+
+    symbol: str
+    side: Side
+    entry_low: Decimal
+    entry_high: Decimal
+    stop_loss: Decimal
+    take_profits: tuple[Decimal, ...]
+    leverage: int | None = None
+
+    @property
+    def entry_price(self) -> Decimal:
+        """Midpoint of the entry zone (equal to the entry for a single-price signal)."""
+        return (self.entry_low + self.entry_high) / 2

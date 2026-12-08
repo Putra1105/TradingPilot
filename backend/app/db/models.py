@@ -1,0 +1,142 @@
+import uuid
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.base import Base
+from app.db.types import DecimalType
+
+JsonType = JSON().with_variant(JSONB(), "postgresql")
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+class TimestampMixin:
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class Tenant(TimestampMixin, Base):
+    __tablename__ = "tenants"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(200))
+
+
+class SignalSource(TimestampMixin, Base):
+    """A Telegram chat a tenant has explicitly trusted. Messages from anywhere else are dropped."""
+
+    __tablename__ = "signal_sources"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "kind", "external_chat_id", name="uq_signal_sources_tenant_kind_chat"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(32))
+    external_chat_id: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(200))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Signal(TimestampMixin, Base):
+    __tablename__ = "signals"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "source_id", "external_message_id", name="uq_signals_tenant_source_message"
+        ),
+        Index("ix_signals_tenant_hash_received", "tenant_id", "content_hash", "received_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), index=True
+    )
+    source_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("signal_sources.id", ondelete="RESTRICT")
+    )
+    external_message_id: Mapped[str] = mapped_column(String(64))
+    content_hash: Mapped[str] = mapped_column(String(64))
+    raw_text: Mapped[str] = mapped_column(Text)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(32))
+    reject_code: Mapped[str | None] = mapped_column(String(64))
+    reject_detail: Mapped[str | None] = mapped_column(Text)
+
+    symbol: Mapped[str | None] = mapped_column(String(32))
+    side: Mapped[str | None] = mapped_column(String(8))
+    entry_low: Mapped[Decimal | None] = mapped_column(DecimalType())
+    entry_high: Mapped[Decimal | None] = mapped_column(DecimalType())
+    stop_loss: Mapped[Decimal | None] = mapped_column(DecimalType())
+    take_profits: Mapped[list[str] | None] = mapped_column(JsonType)
+    leverage: Mapped[int | None] = mapped_column(Integer)
+
+
+class Order(TimestampMixin, Base):
+    __tablename__ = "orders"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "client_order_id", name="uq_orders_tenant_client_order_id"),
+        UniqueConstraint("signal_id", name="uq_orders_signal_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), index=True
+    )
+    signal_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("signals.id", ondelete="RESTRICT"))
+    client_order_id: Mapped[str] = mapped_column(String(36))
+    exchange: Mapped[str] = mapped_column(String(32))
+    is_paper: Mapped[bool] = mapped_column(Boolean)
+    symbol: Mapped[str] = mapped_column(String(32))
+    side: Mapped[str] = mapped_column(String(8))
+    order_type: Mapped[str] = mapped_column(String(16))
+    quantity: Mapped[Decimal] = mapped_column(DecimalType())
+    price: Mapped[Decimal | None] = mapped_column(DecimalType())
+    leverage: Mapped[int] = mapped_column(Integer)
+    stop_loss: Mapped[Decimal] = mapped_column(DecimalType())
+    take_profits: Mapped[list[str]] = mapped_column(JsonType)
+    status: Mapped[str] = mapped_column(String(32))
+    exchange_order_id: Mapped[str | None] = mapped_column(String(64))
+    filled_quantity: Mapped[Decimal] = mapped_column(DecimalType(), default=Decimal(0))
+    avg_fill_price: Mapped[Decimal | None] = mapped_column(DecimalType())
+
+
+class TradeEvent(Base):
+    """Append-only audit log: one row per state transition of a signal or order."""
+
+    __tablename__ = "trade_events"
+    __table_args__ = (
+        Index("ix_trade_events_tenant_entity", "tenant_id", "entity_type", "entity_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    entity_type: Mapped[str] = mapped_column(String(32))
+    entity_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    from_state: Mapped[str | None] = mapped_column(String(32))
+    to_state: Mapped[str] = mapped_column(String(32))
+    payload: Mapped[dict[str, Any] | None] = mapped_column(JsonType)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

@@ -1,0 +1,88 @@
+from decimal import Decimal
+
+import pytest
+
+from app.domain.enums import Side
+from app.domain.parser import SignalParseError, content_hash, parse_signal
+from tests.helpers import VALID_LONG, VALID_SHORT
+
+
+def test_parses_long_signal_with_zone_and_emoji() -> None:
+    signal = parse_signal(VALID_LONG)
+    assert signal.symbol == "BTCUSDT"
+    assert signal.side is Side.LONG
+    assert signal.entry_low == Decimal("65000")
+    assert signal.entry_high == Decimal("65500")
+    assert signal.entry_price == Decimal("65250")
+    assert signal.stop_loss == Decimal("64000")
+    assert signal.take_profits == (Decimal("66000"), Decimal("67000"))
+    assert signal.leverage == 10
+
+
+def test_parses_short_with_slash_symbol_and_inline_targets() -> None:
+    signal = parse_signal(VALID_SHORT)
+    assert signal.symbol == "ETHUSDT"
+    assert signal.side is Side.SHORT
+    assert signal.entry_low == signal.entry_high == Decimal("3500")
+    assert signal.take_profits == (Decimal("3400"), Decimal("3300"), Decimal("3200"))
+    assert signal.leverage is None
+
+
+def test_keeps_decimal_precision() -> None:
+    text = "#PEPEUSDT long\nEntry: 0.00001234\nSL: 0.00001100\nTP: 0.00001400"
+    signal = parse_signal(text)
+    assert signal.entry_low == Decimal("0.00001234")
+    assert isinstance(signal.stop_loss, Decimal)
+
+
+def test_numeric_symbol_prefix_and_cross_leverage() -> None:
+    text = "1000PEPEUSDT BUY\nEntry: 0.012\nSL: 0.011\nTP1: 0.013\nCross 20x"
+    signal = parse_signal(text)
+    assert signal.symbol == "1000PEPEUSDT"
+    assert signal.leverage == 20
+
+
+def test_ignores_percentages_and_parentheses_in_targets() -> None:
+    text = "#BTCUSDT LONG\nEntry: 100\nSL: 90\nTP1: 110 (10%)\nTP2: 120 20%"
+    assert parse_signal(text).take_profits == (Decimal("110"), Decimal("120"))
+
+
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        ("", "EMPTY"),
+        ("   \n ", "EMPTY"),
+        ("LONG\nEntry: 1\nSL: 0.5\nTP: 2", "NO_SYMBOL"),
+        ("#BTCUSDT #ETHUSDT LONG\nEntry: 1\nSL: 0.5\nTP: 2", "MULTIPLE_SYMBOLS"),
+        ("#BTCUSDT\nEntry: 1\nSL: 0.5\nTP: 2", "NO_SIDE"),
+        ("#BTCUSDT LONG or SHORT\nEntry: 1\nSL: 0.5\nTP: 2", "AMBIGUOUS_SIDE"),
+        ("#BTCUSDT LONG\nEntry: market\nSL: 0.5\nTP: 2", "NO_ENTRY"),
+        ("#BTCUSDT LONG\nSL: 0.5\nTP: 2", "NO_ENTRY"),
+        ("#BTCUSDT LONG\nEntry: 1\nEntry: 2\nSL: 0.5\nTP: 3", "MULTIPLE_ENTRIES"),
+        ("#BTCUSDT LONG\nEntry: 1 - 2 - 3\nSL: 0.5\nTP: 4", "AMBIGUOUS_ENTRY"),
+        ("#BTCUSDT LONG\nEntry: 1\nTP: 2", "NO_STOP_LOSS"),
+        ("#BTCUSDT LONG\nEntry: 1\nSL: 0.5 - 0.4\nTP: 2", "AMBIGUOUS_STOP_LOSS"),
+        ("#BTCUSDT LONG\nEntry: 1\nSL: 0.5\nSL: 0.4\nTP: 2", "AMBIGUOUS_STOP_LOSS"),
+        ("#BTCUSDT LONG\nEntry: 1\nSL: 0.5", "NO_TAKE_PROFIT"),
+        ("#BTCUSDT LONG\nEntry: 65,000\nSL: 64000\nTP: 66000", "AMBIGUOUS_NUMBER"),
+        ("#BTCUSDT LONG\nEntry: 65k\nSL: 64000\nTP: 66000", "AMBIGUOUS_NUMBER"),
+        ("#BTCUSDT LONG\nEntry: 0\nSL: 0.5\nTP: 2", "INVALID_NUMBER"),
+        ("#BTCUSDT LONG\nEntry: 1\nSL: 0.5\nTP: 2\nLeverage: 10x\nCross 20x", "AMBIGUOUS_LEVERAGE"),
+        ("#BTCUSDT LONG\nEntry: 1\nSL: 0.5\nTP: 2\nLeverage: 2.5x", "INVALID_LEVERAGE"),
+    ],
+)
+def test_rejects_ambiguous_or_incomplete(text: str, code: str) -> None:
+    with pytest.raises(SignalParseError) as info:
+        parse_signal(text)
+    assert info.value.code == code
+
+
+def test_rejects_too_long() -> None:
+    with pytest.raises(SignalParseError) as info:
+        parse_signal(VALID_LONG, max_length=10)
+    assert info.value.code == "TOO_LONG"
+
+
+def test_content_hash_ignores_case_and_whitespace() -> None:
+    assert content_hash("#btcusdt  long\nEntry: 1") == content_hash("#BTCUSDT LONG Entry: 1")
+    assert content_hash("#BTCUSDT LONG") != content_hash("#BTCUSDT SHORT")

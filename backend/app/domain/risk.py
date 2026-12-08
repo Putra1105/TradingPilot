@@ -1,0 +1,107 @@
+"""Risk validation and position sizing. Every order must come from build_trade_plan."""
+
+from dataclasses import dataclass
+from decimal import ROUND_DOWN, Decimal
+
+from app.domain.enums import Side
+from app.domain.signals import ParsedSignal
+
+QUANTITY_STEP = Decimal("0.00000001")
+HUNDRED = Decimal(100)
+
+
+class RiskViolation(Exception):
+    def __init__(self, code: str, detail: str) -> None:
+        super().__init__(f"{code}: {detail}")
+        self.code = code
+        self.detail = detail
+
+
+@dataclass(frozen=True, slots=True)
+class RiskLimits:
+    max_leverage: int
+    default_leverage: int
+    risk_per_trade_pct: Decimal
+    max_stop_loss_distance_pct: Decimal
+    allowed_symbols: frozenset[str] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TradePlan:
+    symbol: str
+    side: Side
+    entry_price: Decimal
+    stop_loss: Decimal
+    take_profits: tuple[Decimal, ...]
+    leverage: int
+    quantity: Decimal
+    notional: Decimal
+    margin: Decimal
+    risk_amount: Decimal
+
+
+def validate_price_levels(signal: ParsedSignal) -> None:
+    """Stop loss and every take profit must sit on the correct side of the entry zone."""
+    tps = signal.take_profits
+    if signal.side is Side.LONG:
+        if not signal.stop_loss < signal.entry_low:
+            raise RiskViolation("STOP_LOSS_WRONG_SIDE", "LONG stop loss must be below entry")
+        if not all(tp > signal.entry_high for tp in tps):
+            raise RiskViolation("TAKE_PROFIT_WRONG_SIDE", "LONG take profits must be above entry")
+        if any(later <= earlier for earlier, later in zip(tps, tps[1:], strict=False)):
+            raise RiskViolation("TAKE_PROFIT_ORDER", "LONG take profits must strictly increase")
+    else:
+        if not signal.stop_loss > signal.entry_high:
+            raise RiskViolation("STOP_LOSS_WRONG_SIDE", "SHORT stop loss must be above entry")
+        if not all(tp < signal.entry_low for tp in tps):
+            raise RiskViolation("TAKE_PROFIT_WRONG_SIDE", "SHORT take profits must be below entry")
+        if any(later >= earlier for earlier, later in zip(tps, tps[1:], strict=False)):
+            raise RiskViolation("TAKE_PROFIT_ORDER", "SHORT take profits must strictly decrease")
+
+
+def build_trade_plan(signal: ParsedSignal, limits: RiskLimits, balance: Decimal) -> TradePlan:
+    if balance <= 0:
+        raise RiskViolation("INSUFFICIENT_BALANCE", "account balance must be positive")
+    if limits.allowed_symbols is not None and signal.symbol not in limits.allowed_symbols:
+        raise RiskViolation("SYMBOL_NOT_ALLOWED", f"{signal.symbol} is not on the allow list")
+
+    validate_price_levels(signal)
+
+    leverage = signal.leverage if signal.leverage is not None else limits.default_leverage
+    if leverage < 1 or leverage > limits.max_leverage:
+        raise RiskViolation(
+            "LEVERAGE_EXCEEDED", f"leverage {leverage}x is outside 1..{limits.max_leverage}x"
+        )
+
+    entry = signal.entry_price
+    stop_distance = abs(entry - signal.stop_loss)
+    stop_distance_pct = stop_distance / entry * HUNDRED
+    if stop_distance_pct > limits.max_stop_loss_distance_pct:
+        raise RiskViolation(
+            "STOP_LOSS_TOO_WIDE",
+            f"stop is {stop_distance_pct:.2f}% away, limit {limits.max_stop_loss_distance_pct}%",
+        )
+
+    risk_budget = balance * limits.risk_per_trade_pct / HUNDRED
+    quantity_by_risk = risk_budget / stop_distance
+    quantity_by_margin = balance * leverage / entry
+    # Capping by available margin can only lower the risk taken, never raise it.
+    quantity = min(quantity_by_risk, quantity_by_margin).quantize(
+        QUANTITY_STEP, rounding=ROUND_DOWN
+    )
+    if quantity <= 0:
+        raise RiskViolation("POSITION_TOO_SMALL", "position size rounds to zero")
+
+    notional = quantity * entry
+    return TradePlan(
+        symbol=signal.symbol,
+        side=signal.side,
+        entry_price=entry,
+        stop_loss=signal.stop_loss,
+        take_profits=signal.take_profits,
+        leverage=leverage,
+        quantity=quantity,
+        notional=notional,
+        margin=notional / leverage,
+        risk_amount=quantity * stop_distance,
+    )
