@@ -1,11 +1,12 @@
-import { Component, inject, signal } from '@angular/core';
-import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { Component, computed, inject, signal } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { FormBuilder, ReactiveFormsModule } from '@angular/forms';
+import { map } from 'rxjs';
 
 import { Api } from '../api';
 import { dateTime, errorText, poll } from '../format';
 import { CandidateChat, SettingsUpdate, Source, TradeEvent, TradingSettings } from '../models';
-
-const DECIMAL = /^\d+(\.\d+)?$/;
+import { FieldName, Warning, fieldErrors, riskWarnings } from '../risk-warnings';
 
 @Component({
   selector: 'app-settings',
@@ -30,52 +31,63 @@ const DECIMAL = /^\d+(\.\d+)?$/;
     <div class="grid cols">
       <form class="card" [formGroup]="form" (ngSubmit)="save()">
         <h2>Manajemen risiko</h2>
+        <p class="muted small">
+          Anda bebas menentukan gaya trading. Nilai berisiko tinggi diberi peringatan kuning,
+          tidak ditolak.
+        </p>
         <div class="fields">
-          <label class="field">
-            Max leverage
-            <input type="number" min="1" max="125" formControlName="max_leverage" />
-            <span class="hint">Sinyal di atas batas ini ditolak (1–125).</span>
-          </label>
-          <label class="field">
-            Leverage default
-            <input type="number" min="1" max="125" formControlName="default_leverage" />
-            <span class="hint">Dipakai kalau sinyal tidak menyebut leverage.</span>
-          </label>
-          <label class="field">
-            Risiko per trade (%)
-            <input inputmode="decimal" formControlName="risk_per_trade_pct" />
-            <span class="hint">Kerugian jika SL kena, dari saldo (maks 5%).</span>
-          </label>
-          <label class="field">
-            Jarak SL maksimum (%)
-            <input inputmode="decimal" formControlName="max_stop_loss_distance_pct" />
-            <span class="hint">Sinyal dengan SL lebih jauh dari entry ditolak.</span>
-          </label>
-          <label class="field">
-            Umur sinyal maksimum (detik)
-            <input type="number" min="10" max="3600" formControlName="max_signal_age_seconds" />
-            <span class="hint">Sinyal yang lebih lama tidak dieksekusi.</span>
-          </label>
-          <label class="field">
-            Saldo awal paper (USDT)
-            <input inputmode="decimal" formControlName="paper_starting_balance" />
-            <span class="hint">Saldo = saldo awal + PnL terealisasi.</span>
-          </label>
-          <label class="field wide">
-            Simbol yang diizinkan
-            <input formControlName="allowed_symbols" placeholder="Kosong = semua simbol USDT" />
-            <span class="hint">Pisahkan dengan koma, contoh: BTCUSDT, ETHUSDT, SOLUSDT</span>
-          </label>
-        </div>
-        <div class="actions">
-          <button class="primary" type="submit" [disabled]="saving() || form.invalid || form.pristine">
-            {{ saving() ? 'Menyimpan…' : 'Simpan pengaturan' }}
-          </button>
-          <button type="button" [disabled]="form.pristine" (click)="reset()">Batalkan</button>
-          @if (form.invalid) {
-            <span class="error small">Periksa isian: angka desimal pakai titik (contoh 0.5).</span>
+          @for (f of fields; track f.name) {
+            <label class="field" [class.wide]="f.name === 'allowed_symbols'">
+              {{ f.label }}
+              <input
+                [type]="f.type"
+                [attr.inputmode]="f.type === 'text' ? 'decimal' : null"
+                [attr.placeholder]="f.placeholder ?? null"
+                [formControlName]="f.name"
+                [class.invalid]="errorFor(f.name)"
+                [class.warn]="warnedFields().has(f.name)"
+              />
+              @if (errorFor(f.name); as err) {
+                <span class="field-error">{{ err }}</span>
+              } @else {
+                <span class="hint">{{ f.hint }}</span>
+              }
+              @for (w of warningsFor(f.name); track w.text) {
+                <span class="field-warn">⚠ {{ w.text }}</span>
+              }
+            </label>
           }
         </div>
+
+        @if (confirming()) {
+          <div class="confirm">
+            <strong>⚠ Pengaturan ini berisiko tinggi</strong>
+            <ul>
+              @for (w of warnings(); track w.text) {
+                <li>{{ w.text }}</li>
+              }
+            </ul>
+            <p class="small">Tetap simpan? Anda bisa mengubahnya lagi kapan saja.</p>
+            <div class="actions">
+              <button class="danger" type="button" [disabled]="saving()" (click)="submit()">
+                {{ saving() ? 'Menyimpan…' : 'Ya, simpan dengan risiko ini' }}
+              </button>
+              <button type="button" (click)="confirming.set(false)">Kembali</button>
+            </div>
+          </div>
+        } @else {
+          <div class="actions">
+            <button class="primary" type="submit" [disabled]="saving() || hasErrors() || form.pristine">
+              {{ saving() ? 'Menyimpan…' : 'Simpan pengaturan' }}
+            </button>
+            <button type="button" [disabled]="form.pristine" (click)="reset()">Batalkan</button>
+            @if (hasErrors()) {
+              <span class="field-error">Perbaiki isian bertanda merah dulu.</span>
+            } @else if (warnings().length) {
+              <span class="field-warn">{{ warnings().length }} peringatan: diminta konfirmasi saat menyimpan.</span>
+            }
+          </div>
+        }
         @if (current(); as c) {
           <p class="muted small">Terakhir diubah {{ dateTime(c.updated_at) }}</p>
         }
@@ -135,6 +147,13 @@ const DECIMAL = /^\d+(\.\d+)?$/;
     .cols { grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); align-items: start; margin-bottom: 14px; }
     .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
     .wide { grid-column: 1 / -1; }
+    .field-error { color: var(--loss); font-size: 12px; font-weight: 400; }
+    .field-warn { color: var(--warn); font-size: 12px; font-weight: 400; }
+    input.invalid { border-color: var(--loss); }
+    input.warn { border-color: var(--warn); }
+    .confirm { margin-top: 18px; padding: 14px 16px; border-radius: 10px; border: 1px solid rgba(245, 158, 11, 0.5); background: rgba(245, 158, 11, 0.08); }
+    .confirm ul { margin: 8px 0; padding-left: 18px; }
+    button.danger { background: var(--warn); border-color: var(--warn); color: #111; font-weight: 700; }
     .actions { display: flex; gap: 10px; align-items: center; margin-top: 18px; flex-wrap: wrap; }
     .source { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); }
     .source button.on { color: var(--profit); border-color: rgba(34, 197, 94, 0.5); }
@@ -155,14 +174,48 @@ export class Settings {
   protected readonly dateTime = dateTime;
 
   protected readonly form = this.fb.nonNullable.group({
-    max_leverage: [20, [Validators.required, Validators.min(1), Validators.max(125)]],
-    default_leverage: [5, [Validators.required, Validators.min(1), Validators.max(125)]],
-    risk_per_trade_pct: ['1', [Validators.required, Validators.pattern(DECIMAL)]],
-    max_stop_loss_distance_pct: ['15', [Validators.required, Validators.pattern(DECIMAL)]],
-    max_signal_age_seconds: [300, [Validators.required, Validators.min(10), Validators.max(3600)]],
-    paper_starting_balance: ['10000', [Validators.required, Validators.pattern(DECIMAL)]],
+    max_leverage: [20],
+    default_leverage: [5],
+    risk_per_trade_pct: ['1'],
+    max_stop_loss_distance_pct: ['15'],
+    max_signal_age_seconds: [300],
+    paper_starting_balance: ['10000'],
     allowed_symbols: [''],
   });
+
+  private readonly values = toSignal(
+    this.form.valueChanges.pipe(map(() => this.form.getRawValue())),
+    { initialValue: this.form.getRawValue() },
+  );
+  protected readonly errors = computed(() => fieldErrors(this.values()));
+  protected readonly hasErrors = computed(() => Object.keys(this.errors()).length > 0);
+  protected readonly warnings = computed(() => riskWarnings(this.values()));
+  protected readonly warnedFields = computed(
+    () => new Set<string>(this.warnings().map((w) => w.field)),
+  );
+  protected readonly confirming = signal(false);
+
+  protected readonly fields: {
+    name: FieldName | 'allowed_symbols';
+    label: string;
+    type: 'number' | 'text';
+    hint: string;
+    placeholder?: string;
+  }[] = [
+    { name: 'max_leverage', label: 'Max leverage', type: 'number', hint: 'Sinyal di atas batas ini ditolak (1–125x).' },
+    { name: 'default_leverage', label: 'Leverage default', type: 'number', hint: 'Dipakai kalau sinyal tidak menyebut leverage.' },
+    { name: 'risk_per_trade_pct', label: 'Risiko per trade (%)', type: 'text', hint: 'Kerugian dari saldo jika SL kena.' },
+    { name: 'max_stop_loss_distance_pct', label: 'Jarak SL maksimum (%)', type: 'text', hint: 'Sinyal dengan SL lebih jauh dari entry ditolak.' },
+    { name: 'max_signal_age_seconds', label: 'Umur sinyal maksimum (detik)', type: 'number', hint: 'Sinyal yang lebih lama tidak dieksekusi.' },
+    { name: 'paper_starting_balance', label: 'Saldo awal paper (USDT)', type: 'text', hint: 'Saldo = saldo awal + PnL terealisasi.' },
+    {
+      name: 'allowed_symbols',
+      label: 'Simbol yang diizinkan',
+      type: 'text',
+      hint: 'Pisahkan dengan koma, contoh: BTCUSDT, ETHUSDT. Kosong = semua.',
+      placeholder: 'Kosong = semua simbol USDT',
+    },
+  ];
 
   private readonly labels: Record<string, string> = {
     max_leverage: 'Max leverage',
@@ -180,7 +233,27 @@ export class Settings {
     poll(() => this.loadSources(), 15000);
   }
 
+  protected errorFor(field: string): string | undefined {
+    return this.errors()[field as FieldName];
+  }
+
+  protected warningsFor(field: string): Warning[] {
+    return this.warnings().filter((w) => w.field === field);
+  }
+
+  /** Save directly when nothing is risky; otherwise ask for confirmation first. */
   protected save(): void {
+    if (this.hasErrors()) {
+      return;
+    }
+    if (this.warnings().length) {
+      this.confirming.set(true);
+      return;
+    }
+    this.submit();
+  }
+
+  protected submit(): void {
     const v = this.form.getRawValue();
     const changes: SettingsUpdate = {
       max_leverage: Number(v.max_leverage),
@@ -199,17 +272,20 @@ export class Settings {
       next: (s) => {
         this.apply(s);
         this.saving.set(false);
+        this.confirming.set(false);
         this.message.set({ ok: true, text: 'Pengaturan disimpan. Berlaku untuk sinyal berikutnya.' });
         this.loadHistory();
       },
       error: (e) => {
         this.saving.set(false);
+        this.confirming.set(false);
         this.message.set({ ok: false, text: 'Gagal menyimpan: ' + errorText(e) });
       },
     });
   }
 
   protected reset(): void {
+    this.confirming.set(false);
     const c = this.current();
     if (c) {
       this.apply(c);

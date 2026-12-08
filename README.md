@@ -54,7 +54,9 @@ docker-compose.yml   postgres 16, redis, migrate, api, worker, position-monitor,
 
 Risk limits (max leverage, risk %, stop distance, signal age, symbol allow list, starting
 balance) are per tenant and editable in the dashboard. The `.env` values are only the
-defaults used when a tenant's settings are first created. Live trading is not a setting.
+defaults used when a tenant's settings are first created. Only technical limits are
+enforced. Risky values are allowed, with a warning and a confirmation in the dashboard.
+Live trading is not a setting.
 
 Accepted signal format:
 

@@ -23,15 +23,16 @@ class Settings(BaseSettings):
     live_trading_enabled: bool = False
 
     paper_starting_balance_usdt: Decimal = Field(default=Decimal("10000"), gt=0)
-    risk_per_trade_pct: Decimal = Field(default=Decimal("1"), gt=0, le=5)
+    # Only technical bounds: the trader chooses the style; the dashboard warns on risky values.
+    risk_per_trade_pct: Decimal = Field(default=Decimal("1"), gt=0, le=100)
     max_leverage: int = Field(default=20, ge=1, le=125)
     default_leverage: int = Field(default=5, ge=1, le=125)
-    max_stop_loss_distance_pct: Decimal = Field(default=Decimal("15"), gt=0, le=50)
+    max_stop_loss_distance_pct: Decimal = Field(default=Decimal("15"), gt=0, lt=100)
     # Comma-separated, e.g. "BTCUSDT,ETHUSDT". Empty means any USDT symbol.
     allowed_symbols: str = ""
     duplicate_signal_window_seconds: int = Field(default=600, ge=0)
     # Signals older than this (by Telegram send time) are never executed.
-    max_signal_age_seconds: int = Field(default=300, ge=10)
+    max_signal_age_seconds: int = Field(default=300, ge=10, le=86400)
     max_signal_length: int = Field(default=4000, ge=1, le=20000)
     # Seconds between mark-price checks of open paper positions.
     position_poll_seconds: int = Field(default=3, ge=1, le=60)

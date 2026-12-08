@@ -153,7 +153,9 @@ def test_settings_read_update_and_audit(client: TestClient, tenant: Tenant) -> N
         {"live_trading_enabled": True},  # not a setting: refused outright
         {"paper_trading_enabled": False},
         {"max_leverage": 200},
-        {"risk_per_trade_pct": "10"},
+        {"risk_per_trade_pct": "150"},  # more than the whole balance
+        {"max_stop_loss_distance_pct": "100"},
+        {"max_signal_age_seconds": 5},
         {"default_leverage": 30},  # above the current max of 20
         {"allowed_symbols": ["BTCUSD"]},
         {"paper_starting_balance": "-5"},
@@ -234,3 +236,14 @@ def test_candidates_exclude_known_sources(
 def test_dashboard_endpoints_need_a_tenant(client: TestClient) -> None:
     for path in ("/api/v1/summary", "/api/v1/positions", "/api/v1/settings", "/api/v1/sources"):
         assert client.get(path, headers={"X-Tenant-ID": str(uuid.uuid4())}).status_code == 404
+
+
+def test_risky_but_valid_settings_are_accepted(client: TestClient, tenant: Tenant) -> None:
+    """The trader picks the style: high risk is allowed (the dashboard warns, not blocks)."""
+    body = {"risk_per_trade_pct": "10", "max_leverage": 125, "max_stop_loss_distance_pct": "60"}
+    response = client.put("/api/v1/settings", headers=_headers(tenant), json=body)
+    assert response.status_code == 200
+    saved = response.json()
+    assert D(saved["risk_per_trade_pct"]) == D("10")
+    assert saved["max_leverage"] == 125
+    assert saved["live_trading_enabled"] is False

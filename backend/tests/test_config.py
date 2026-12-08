@@ -36,9 +36,12 @@ def test_default_leverage_cannot_exceed_max() -> None:
         Settings(_env_file=None, max_leverage=10, default_leverage=20)
 
 
-def test_risk_pct_is_capped() -> None:
+def test_risk_pct_has_only_technical_bounds() -> None:
+    assert Settings(_env_file=None, risk_per_trade_pct=Decimal("10")).risk_per_trade_pct == 10
     with pytest.raises(ValidationError):
-        Settings(_env_file=None, risk_per_trade_pct=Decimal("10"))
+        Settings(_env_file=None, risk_per_trade_pct=Decimal("101"))
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, risk_per_trade_pct=Decimal("0"))
 
 
 def test_allowed_symbols_parsed() -> None:

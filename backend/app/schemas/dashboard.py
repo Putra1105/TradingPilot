@@ -31,16 +31,18 @@ class SettingsOut(_ReadModel):
 
 
 class SettingsUpdate(BaseModel):
-    """Partial update. Bounds match the environment settings' bounds."""
+    """Partial update. Only technical bounds are enforced (100 % risk loses the whole
+    balance, Binance caps leverage at 125x, a stop cannot be 100 % away). Risky but valid
+    values are allowed; the dashboard warns about them before saving."""
 
     model_config = ConfigDict(extra="forbid")
 
     paper_starting_balance: Money | None = Field(default=None, gt=0, le=Decimal("1000000000"))
-    risk_per_trade_pct: Money | None = Field(default=None, gt=0, le=5)
+    risk_per_trade_pct: Money | None = Field(default=None, gt=0, le=100)
     max_leverage: int | None = Field(default=None, ge=1, le=125)
     default_leverage: int | None = Field(default=None, ge=1, le=125)
-    max_stop_loss_distance_pct: Money | None = Field(default=None, gt=0, le=50)
-    max_signal_age_seconds: int | None = Field(default=None, ge=10, le=3600)
+    max_stop_loss_distance_pct: Money | None = Field(default=None, gt=0, lt=100)
+    max_signal_age_seconds: int | None = Field(default=None, ge=10, le=86400)
     allowed_symbols: list[str] | None = Field(default=None, max_length=500)
 
     @field_validator("allowed_symbols")

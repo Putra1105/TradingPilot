@@ -37,6 +37,11 @@ nothing happened. No position was tracked and no stop loss or take profit ever t
    a new tenant. The dashboard edits them through a validated `PUT /api/v1/settings`, and
    every change is audited as a `settings` trade event. Live trading is not a setting, so
    the endpoint rejects unknown fields.
+   Only technical bounds are enforced: risk ≤ 100 %, leverage 1–125x (Binance's cap), stop
+   distance < 100 %, signal age 10 s–24 h. The trader chooses the style. Risky values
+   (risk > 5 %, max leverage > 50x, default leverage > 20x, stop distance > 25 %, signal
+   age > 15 min) are allowed. The dashboard shows the consequence and asks for confirmation
+   before saving. This replaces an earlier hard 5 % risk cap that the user asked to lift.
 9. **Dashboard: Angular 22, served by nginx, which proxies `/api` to the backend.** The
    browser talks to one origin, so no CORS setup is needed. It is in Indonesian, the
    user's language. Money is displayed from decimal strings without float arithmetic. The
