@@ -15,6 +15,7 @@ class _ReadModel(BaseModel):
 class SignalOut(_ReadModel):
     id: uuid.UUID
     source_id: uuid.UUID
+    source_name: str | None = None
     external_message_id: str
     status: str
     reject_code: str | None

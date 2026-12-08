@@ -10,6 +10,8 @@ QUANTITY_STEP = Decimal("0.00000001")
 HUNDRED = Decimal(100)
 # Allowance subtracted from 100/leverage when estimating the liquidation distance.
 MAINTENANCE_MARGIN_PCT = Decimal("0.5")
+# Binance USD-M Futures maximum leverage: a technical bound, applied in every mode.
+EXCHANGE_MAX_LEVERAGE = 125
 
 
 class RiskViolation(Exception):
@@ -26,6 +28,10 @@ class RiskLimits:
     risk_per_trade_pct: Decimal
     max_stop_loss_distance_pct: Decimal
     allowed_symbols: frozenset[str] | None = None
+    # False = signal-evaluation mode (paper only): every tradeable signal is executed so its
+    # quality can be measured. Coherence checks (SL/TP sides, TP order, Binance's leverage
+    # range) still apply; liquidation is simulated by the position monitor instead.
+    enforce: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,13 +86,22 @@ def build_trade_plan(
     held by open positions) caps the margin. It defaults to the whole balance."""
     if balance <= 0:
         raise RiskViolation("INSUFFICIENT_BALANCE", "account balance must be positive")
-    if limits.allowed_symbols is not None and signal.symbol not in limits.allowed_symbols:
+    if (
+        limits.enforce
+        and limits.allowed_symbols is not None
+        and signal.symbol not in limits.allowed_symbols
+    ):
         raise RiskViolation("SYMBOL_NOT_ALLOWED", f"{signal.symbol} is not on the allow list")
 
     validate_price_levels(signal)
 
     leverage = signal.leverage if signal.leverage is not None else limits.default_leverage
-    if leverage < 1 or leverage > limits.max_leverage:
+    if leverage < 1 or leverage > EXCHANGE_MAX_LEVERAGE:
+        raise RiskViolation(
+            "LEVERAGE_EXCEEDED",
+            f"leverage {leverage}x is outside Binance's 1..{EXCHANGE_MAX_LEVERAGE}x",
+        )
+    if limits.enforce and leverage > limits.max_leverage:
         raise RiskViolation(
             "LEVERAGE_EXCEEDED", f"leverage {leverage}x is outside 1..{limits.max_leverage}x"
         )
@@ -94,30 +109,30 @@ def build_trade_plan(
     entry = signal.entry_price
     stop_distance = abs(entry - signal.stop_loss)
     stop_distance_pct = stop_distance / entry * HUNDRED
-    if stop_distance_pct > limits.max_stop_loss_distance_pct:
+    if limits.enforce and stop_distance_pct > limits.max_stop_loss_distance_pct:
         raise RiskViolation(
             "STOP_LOSS_TOO_WIDE",
             f"stop is {stop_distance_pct:.2f}% away, limit {limits.max_stop_loss_distance_pct}%",
         )
     liquidation_pct = approx_liquidation_distance_pct(leverage)
-    if stop_distance_pct >= liquidation_pct:
+    if limits.enforce and stop_distance_pct >= liquidation_pct:
         raise RiskViolation(
             "STOP_BEYOND_LIQUIDATION",
             f"stop is {stop_distance_pct:.2f}% away but {leverage}x liquidates at about "
             f"{liquidation_pct:.2f}%",
         )
 
-    margin_available = balance if available_margin is None else available_margin
-    if margin_available <= 0:
-        raise RiskViolation("INSUFFICIENT_MARGIN", "no free margin: open positions hold it all")
-
     risk_budget = balance * limits.risk_per_trade_pct / HUNDRED
     quantity_by_risk = risk_budget / stop_distance
-    quantity_by_margin = margin_available * leverage / entry
-    # Capping by available margin can only lower the risk taken, never raise it.
-    quantity = min(quantity_by_risk, quantity_by_margin).quantize(
-        QUANTITY_STEP, rounding=ROUND_DOWN
-    )
+    if limits.enforce:
+        margin_available = balance if available_margin is None else available_margin
+        if margin_available <= 0:
+            raise RiskViolation("INSUFFICIENT_MARGIN", "no free margin: open positions hold it all")
+        quantity_by_margin = margin_available * leverage / entry
+        # Capping by available margin can only lower the risk taken, never raise it.
+        quantity_by_risk = min(quantity_by_risk, quantity_by_margin)
+    # Evaluation mode has no margin cap: every signal gets the same risk budget.
+    quantity = quantity_by_risk.quantize(QUANTITY_STEP, rounding=ROUND_DOWN)
     if quantity <= 0:
         raise RiskViolation("POSITION_TOO_SMALL", "position size rounds to zero")
 

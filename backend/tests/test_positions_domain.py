@@ -96,3 +96,24 @@ def test_pnl_pct_is_roe_on_margin() -> None:
     assert pnl_pct(D("-50"), margin) == D("-9.58")
     assert pnl_pct(None, margin) is None
     assert pnl_pct(D("5"), D("0")) is None
+
+
+def test_liquidation_before_a_far_stop() -> None:
+    from app.domain.positions import liquidation_price
+
+    # 50x liquidates ~1.5% away (100/50 - 0.5); the stop is 5% away, so liquidation comes first.
+    position = replace(LONG, leverage=50)
+    liq = liquidation_price(Side.LONG, D("100"), 50)
+    assert liq == D("98.5")
+    assert evaluate_mark_price(position, D("99")) == []
+    [fill] = evaluate_mark_price(position, D("98"))
+    assert fill.reason is CloseReason.LIQUIDATION
+    assert fill.price == D("98.5") and fill.pnl == D("-15")
+
+
+def test_short_liquidation_and_safe_leverage() -> None:
+    [fill] = evaluate_mark_price(replace(SHORT, leverage=50), D("102"))
+    assert fill.reason is CloseReason.LIQUIDATION and fill.price == D("101.5")
+    # At 10x the stop (5%) is inside the ~9.5% liquidation distance: a normal stop loss.
+    [fill] = evaluate_mark_price(replace(LONG, leverage=10), D("94"))
+    assert fill.reason is CloseReason.STOP_LOSS

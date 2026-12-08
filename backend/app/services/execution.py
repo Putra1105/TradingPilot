@@ -157,7 +157,10 @@ def _create_pending_order(
             "margin": str(plan.margin),
             "risk_amount": str(plan.risk_amount),
             "balance": str(context.balance),
-            "available_margin": str(context.available_margin),
+            "available_margin": None
+            if context.available_margin is None
+            else str(context.available_margin),
+            "risk_limits_enforced": context.limits.enforce,
         },
     )
     session.add(order)

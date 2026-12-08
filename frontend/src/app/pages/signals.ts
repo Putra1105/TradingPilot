@@ -32,7 +32,7 @@ import { Signal, SignalDetail, TradeEvent } from '../models';
             <table>
               <thead>
                 <tr>
-                  <th>Waktu</th><th>Simbol</th><th>Arah</th><th class="num">Entry</th>
+                  <th>Waktu</th><th>Grup</th><th>Simbol</th><th>Arah</th><th class="num">Entry</th>
                   <th class="num">SL</th><th class="num">Lev</th><th>Status</th><th>Alasan</th>
                 </tr>
               </thead>
@@ -40,6 +40,7 @@ import { Signal, SignalDetail, TradeEvent } from '../models';
                 @for (s of signals(); track s.id) {
                   <tr class="clickable" [class.selected]="detail()?.id === s.id" (click)="open(s)">
                     <td>{{ dateTime(s.received_at) }}</td>
+                    <td class="small group">{{ s.source_name ?? '–' }}</td>
                     <td><strong>{{ s.symbol ?? '–' }}</strong></td>
                     <td>
                       @if (s.side) {
@@ -66,7 +67,10 @@ import { Signal, SignalDetail, TradeEvent } from '../models';
       @if (detail(); as d) {
         <aside class="card side">
           <div class="side-head">
-            <h2>{{ d.symbol ?? 'Sinyal' }} <span class="badge" [class]="d.status">{{ statusLabel(d.status) }}</span></h2>
+            <div>
+              <h2>{{ d.symbol ?? 'Sinyal' }} <span class="badge" [class]="d.status">{{ statusLabel(d.status) }}</span></h2>
+              <div class="muted small">Dari: {{ d.source_name ?? '–' }}</div>
+            </div>
             <button class="small" type="button" (click)="detail.set(null)">Tutup</button>
           </div>
           @if (d.reject_code) {
@@ -101,6 +105,7 @@ import { Signal, SignalDetail, TradeEvent } from '../models';
     </div>
   `,
   styles: `
+    .group { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
     .layout { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; align-items: start; }
     .side { width: 380px; position: sticky; top: 20px; max-height: calc(100vh - 40px); overflow: auto; }
     .side-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }

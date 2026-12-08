@@ -156,3 +156,24 @@ def test_no_free_margin_is_rejected() -> None:
     with pytest.raises(RiskViolation) as info:
         build_trade_plan(LONG, LIMITS, BALANCE, available_margin=D("0"))
     assert info.value.code == "INSUFFICIENT_MARGIN"
+
+
+EVAL = replace(LIMITS, enforce=False, allowed_symbols=frozenset({"ETHUSDT"}))
+
+
+def test_evaluation_mode_skips_policy_limits() -> None:
+    """Paper evaluation: high leverage, wide stops, other symbols and no free margin pass."""
+    wild = replace(LONG, stop_loss=D("50000"), leverage=100)  # 23% stop at 100x
+    plan = build_trade_plan(wild, EVAL, BALANCE, available_margin=D("0"))
+    assert plan.leverage == 100
+    assert plan.risk_amount <= D("100")  # still sized by the risk budget
+    assert plan.quantity == (D("100") / D("15250")).quantize(D("0.00000001"), rounding="ROUND_DOWN")
+
+
+def test_evaluation_mode_still_rejects_incoherent_signals() -> None:
+    with pytest.raises(RiskViolation) as info:
+        build_trade_plan(replace(LONG, stop_loss=D("66000")), EVAL, BALANCE)
+    assert info.value.code == "STOP_LOSS_WRONG_SIDE"
+    with pytest.raises(RiskViolation) as info:
+        build_trade_plan(replace(LONG, leverage=200), EVAL, BALANCE)
+    assert info.value.code == "LEVERAGE_EXCEEDED"  # beyond Binance's 125x

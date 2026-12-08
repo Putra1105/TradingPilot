@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import select
 
 from app.api.deps import DbSession, TenantId
-from app.db.models import Order, Signal, TradeEvent
+from app.db.models import Order, Signal, SignalSource, TradeEvent
 from app.schemas.api import OrderOut, SignalDetailOut, SignalOut, TradeEventOut
 
 router = APIRouter(prefix="/api/v1", tags=["signals"])
@@ -21,11 +21,19 @@ def list_signals(
     tenant_id: TenantId,
     limit: Limit = 50,
     signal_status: Annotated[str | None, Query(alias="status", max_length=32)] = None,
-) -> list[Signal]:
-    stmt = select(Signal).where(Signal.tenant_id == tenant_id)
+) -> list[SignalOut]:
+    stmt = (
+        select(Signal, SignalSource.name)
+        .join(SignalSource, SignalSource.id == Signal.source_id)
+        .where(Signal.tenant_id == tenant_id)
+    )
     if signal_status:
         stmt = stmt.where(Signal.status == signal_status)
-    return list(db.scalars(stmt.order_by(Signal.received_at.desc()).limit(limit)))
+    rows = db.execute(stmt.order_by(Signal.received_at.desc()).limit(limit))
+    return [
+        SignalOut.model_validate(signal).model_copy(update={"source_name": name})
+        for signal, name in rows
+    ]
 
 
 @router.get("/signals/{signal_id}", response_model=SignalDetailOut)
@@ -42,9 +50,11 @@ def get_signal(db: DbSession, tenant_id: TenantId, signal_id: uuid.UUID) -> Sign
         .where(TradeEvent.tenant_id == tenant_id, TradeEvent.entity_id.in_(entity_ids))
         .order_by(TradeEvent.created_at)
     )
+    source_name = db.scalar(select(SignalSource.name).where(SignalSource.id == signal.source_id))
     return SignalDetailOut.model_validate(
         {
             **SignalOut.model_validate(signal).model_dump(),
+            "source_name": source_name,
             "raw_text": signal.raw_text,
             "order": OrderOut.model_validate(order) if order else None,
             "events": [TradeEventOut.model_validate(e) for e in events],

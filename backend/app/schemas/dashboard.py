@@ -24,6 +24,7 @@ class SettingsOut(_ReadModel):
     max_stop_loss_distance_pct: Money
     max_signal_age_seconds: int
     allowed_symbols: list[str]
+    enforce_risk_limits: bool
     # Read-only: fixed by the environment and code, never editable from the dashboard.
     paper_trading_enabled: bool
     live_trading_enabled: bool
@@ -44,6 +45,7 @@ class SettingsUpdate(BaseModel):
     max_stop_loss_distance_pct: Money | None = Field(default=None, gt=0, lt=100)
     max_signal_age_seconds: int | None = Field(default=None, ge=10, le=86400)
     allowed_symbols: list[str] | None = Field(default=None, max_length=500)
+    enforce_risk_limits: bool | None = None
 
     @field_validator("allowed_symbols")
     @classmethod
@@ -60,6 +62,8 @@ class SettingsUpdate(BaseModel):
 class PositionOut(_ReadModel):
     id: uuid.UUID
     signal_id: uuid.UUID
+    source_id: uuid.UUID | None = None
+    source_name: str | None = None
     symbol: str
     side: str
     entry_price: Money
@@ -78,6 +82,9 @@ class PositionOut(_ReadModel):
     unrealized_pnl: Money | None
     unrealized_pnl_pct: Money | None
     margin: Money
+    liquidation_price: Money
+    initial_risk: Money
+    r_multiple: Money | None
     last_mark_price: Money | None
     last_mark_at: datetime | None
     opened_at: datetime
@@ -137,6 +144,34 @@ class SourceUpdate(BaseModel):
 
     enabled: bool | None = None
     name: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+class SourcePerformanceOut(BaseModel):
+    source_id: uuid.UUID
+    name: str
+    external_chat_id: str
+    enabled: bool
+    messages: int
+    non_signals: int  # announcements, teasers, chat: not trade signals
+    signals: int
+    executed: int
+    invalid_signals: int  # real signals that were broken or ambiguous (the group's fault)
+    blocked_by_limits: int  # real signals stopped by the trader's own limits
+    invalid_pct: Money | None
+    rejection_reasons: dict[str, int]
+    open_positions: int
+    closed_trades: int
+    wins: int
+    losses: int
+    win_rate_pct: Money | None
+    take_profit_closes: int
+    stop_loss_closes: int
+    liquidations: int
+    realized_pnl: Money
+    unrealized_pnl: Money
+    avg_roe_pct: Money | None
+    avg_r: Money | None
+    total_r: Money | None
 
 
 class CandidateChatOut(BaseModel):

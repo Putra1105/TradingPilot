@@ -44,6 +44,8 @@ export interface TradeEvent {
 export interface Position {
   id: string;
   signal_id: string;
+  source_id: string | null;
+  source_name: string | null;
   symbol: string;
   side: 'LONG' | 'SHORT';
   entry_price: Decimal;
@@ -60,6 +62,9 @@ export interface Position {
   unrealized_pnl: Decimal | null;
   unrealized_pnl_pct: Decimal | null;
   margin: Decimal;
+  liquidation_price: Decimal;
+  initial_risk: Decimal;
+  r_multiple: Decimal | null;
   last_mark_price: Decimal | null;
   last_mark_at: string | null;
   opened_at: string;
@@ -73,6 +78,7 @@ export interface PositionDetail extends Position {
 export interface Signal {
   id: string;
   source_id: string;
+  source_name: string | null;
   external_message_id: string;
   status: string;
   reject_code: string | null;
@@ -110,6 +116,7 @@ export interface TradingSettings {
   max_stop_loss_distance_pct: Decimal;
   max_signal_age_seconds: number;
   allowed_symbols: string[];
+  enforce_risk_limits: boolean;
   paper_trading_enabled: boolean;
   live_trading_enabled: boolean;
   updated_at: string;
@@ -125,8 +132,37 @@ export type SettingsUpdate = Partial<
     | 'max_stop_loss_distance_pct'
     | 'max_signal_age_seconds'
     | 'allowed_symbols'
+    | 'enforce_risk_limits'
   >
 >;
+
+export interface SourcePerformance {
+  source_id: string;
+  name: string;
+  external_chat_id: string;
+  enabled: boolean;
+  messages: number;
+  non_signals: number;
+  signals: number;
+  executed: number;
+  invalid_signals: number;
+  blocked_by_limits: number;
+  invalid_pct: Decimal | null;
+  rejection_reasons: Record<string, number>;
+  open_positions: number;
+  closed_trades: number;
+  wins: number;
+  losses: number;
+  win_rate_pct: Decimal | null;
+  take_profit_closes: number;
+  stop_loss_closes: number;
+  liquidations: number;
+  realized_pnl: Decimal;
+  unrealized_pnl: Decimal;
+  avg_roe_pct: Decimal | null;
+  avg_r: Decimal | null;
+  total_r: Decimal | null;
+}
 
 export interface Source {
   id: string;

@@ -35,6 +35,32 @@ import { FieldName, Warning, fieldErrors, riskWarnings } from '../risk-warnings'
           Anda bebas menentukan gaya trading. Nilai berisiko tinggi diberi peringatan kuning,
           tidak ditolak.
         </p>
+
+        <label class="toggle">
+          <input type="checkbox" formControlName="enforce_risk_limits" />
+          <span>
+            <strong>Batasan risiko aktif</strong><br />
+            <span class="small muted">
+              Matikan untuk <strong>mode evaluasi sinyal</strong> (khusus paper): semua sinyal
+              yang valid dieksekusi agar kualitas tiap grup terlihat.
+            </span>
+          </span>
+        </label>
+        @if (!values().enforce_risk_limits) {
+          <div class="notice info small">
+            <strong>Mode evaluasi sinyal aktif.</strong>
+            <ul>
+              <li>Max leverage, jarak SL maksimum, simbol yang diizinkan, dan sisa margin
+                <strong>tidak dipakai</strong>, jadi sinyal tidak ditolak karena batasan.</li>
+              <li>Setiap sinyal diberi risiko sama: <strong>risiko per trade % dari saldo awal</strong>,
+                agar perbandingan antar grup adil.</li>
+              <li>Likuidasi <strong>disimulasikan</strong>: kalau SL sinyal lebih jauh dari harga
+                likuidasi, posisi bisa ditutup sebagai likuidasi.</li>
+              <li>Tetap ditolak: sinyal tidak valid (SL/TP salah sisi, isi ambigu), duplikat,
+                sinyal basi, dan leverage di atas 125x (batas Binance).</li>
+            </ul>
+          </div>
+        }
         <div class="fields">
           @for (f of fields; track f.name) {
             <label class="field" [class.wide]="f.name === 'allowed_symbols'">
@@ -147,6 +173,9 @@ import { FieldName, Warning, fieldErrors, riskWarnings } from '../risk-warnings'
     .cols { grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); align-items: start; margin-bottom: 14px; }
     .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
     .wide { grid-column: 1 / -1; }
+    .toggle { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; margin: 4px 0 14px; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+    .toggle input { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--accent); flex: none; }
+    .notice ul { margin: 6px 0 0; padding-left: 18px; }
     .field-error { color: var(--loss); font-size: 12px; font-weight: 400; }
     .field-warn { color: var(--warn); font-size: 12px; font-weight: 400; }
     input.invalid { border-color: var(--loss); }
@@ -181,6 +210,7 @@ export class Settings {
     max_signal_age_seconds: [300],
     paper_starting_balance: ['10000'],
     allowed_symbols: [''],
+    enforce_risk_limits: [true],
   });
 
   private readonly values = toSignal(
@@ -189,7 +219,9 @@ export class Settings {
   );
   protected readonly errors = computed(() => fieldErrors(this.values()));
   protected readonly hasErrors = computed(() => Object.keys(this.errors()).length > 0);
-  protected readonly warnings = computed(() => riskWarnings(this.values()));
+  protected readonly warnings = computed(() =>
+    this.values().enforce_risk_limits ? riskWarnings(this.values()) : [],
+  );
   protected readonly warnedFields = computed(
     () => new Set<string>(this.warnings().map((w) => w.field)),
   );
@@ -225,6 +257,7 @@ export class Settings {
     max_signal_age_seconds: 'Umur sinyal maks',
     paper_starting_balance: 'Saldo awal',
     allowed_symbols: 'Simbol',
+    enforce_risk_limits: 'Batasan risiko',
   };
 
   constructor() {
@@ -266,6 +299,7 @@ export class Settings {
         .split(',')
         .map((s) => s.trim().toUpperCase())
         .filter(Boolean),
+      enforce_risk_limits: v.enforce_risk_limits,
     };
     this.saving.set(true);
     this.api.updateSettings(changes).subscribe({
@@ -319,10 +353,20 @@ export class Settings {
       return {
         field,
         label: this.labels[field] ?? field,
-        from: Array.isArray(from) ? from.join(', ') || 'semua' : String(from),
-        to: Array.isArray(to) ? to.join(', ') || 'semua' : String(to),
+        from: this.describe(from),
+        to: this.describe(to),
       };
     });
+  }
+
+  private describe(value: unknown): string {
+    if (Array.isArray(value)) {
+      return value.join(', ') || 'semua';
+    }
+    if (typeof value === 'boolean') {
+      return value ? 'aktif' : 'mati (mode evaluasi)';
+    }
+    return String(value);
   }
 
   private apply(s: TradingSettings): void {
@@ -335,6 +379,7 @@ export class Settings {
       max_signal_age_seconds: s.max_signal_age_seconds,
       paper_starting_balance: trimZeros(s.paper_starting_balance),
       allowed_symbols: s.allowed_symbols.join(', '),
+      enforce_risk_limits: s.enforce_risk_limits,
     });
   }
 

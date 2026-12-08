@@ -22,14 +22,17 @@ EDITABLE_FIELDS = (
     "max_stop_loss_distance_pct",
     "max_signal_age_seconds",
     "allowed_symbols",
+    "enforce_risk_limits",
 )
 
 
 @dataclass(frozen=True, slots=True)
 class TradingContext:
     limits: RiskLimits
+    # Balance that sets the risk budget. In evaluation mode this is the starting balance, so
+    # every signal is sized with the same risk and groups can be compared fairly.
     balance: Decimal
-    available_margin: Decimal
+    available_margin: Decimal | None
     max_signal_age: timedelta
 
 
@@ -80,8 +83,10 @@ def update_settings(session: Session, row: TenantSettings, changes: dict[str, An
     return diff
 
 
-def risk_limits(row: TenantSettings) -> RiskLimits:
+def risk_limits(row: TenantSettings, *, paper: bool = True) -> RiskLimits:
     return RiskLimits(
+        # Limits can only be switched off for paper trading.
+        enforce=row.enforce_risk_limits or not paper,
         max_leverage=row.max_leverage,
         default_leverage=row.default_leverage,
         risk_per_trade_pct=row.risk_per_trade_pct,
@@ -113,10 +118,20 @@ def load_trading_context(
     session: Session, tenant_id: uuid.UUID, defaults: Settings
 ) -> TradingContext:
     row = get_or_create_settings(session, tenant_id, defaults)
+    paper = defaults.paper_trading_enabled and not defaults.live_trading_enabled
+    limits = risk_limits(row, paper=paper)
+    max_age = timedelta(seconds=row.max_signal_age_seconds)
+    if not limits.enforce:
+        return TradingContext(
+            limits=limits,
+            balance=row.paper_starting_balance,
+            available_margin=None,
+            max_signal_age=max_age,
+        )
     balance = row.paper_starting_balance + realized_pnl_total(session, tenant_id)
     return TradingContext(
-        limits=risk_limits(row),
+        limits=limits,
         balance=balance,
         available_margin=balance - margin_in_use(open_positions(session, tenant_id)),
-        max_signal_age=timedelta(seconds=row.max_signal_age_seconds),
+        max_signal_age=max_age,
     )

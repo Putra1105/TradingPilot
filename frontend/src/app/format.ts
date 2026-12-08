@@ -136,6 +136,21 @@ export function reason(code: string | null | undefined): string {
   return REJECT_REASONS[code] ?? code;
 }
 
+export const CLOSE_REASONS: Record<string, string> = {
+  TAKE_PROFIT: 'Take profit',
+  STOP_LOSS: 'Stop loss',
+  LIQUIDATION: 'Likuidasi',
+};
+
+export function closeReason(code: string | null | undefined): string {
+  return code ? (CLOSE_REASONS[code] ?? code) : '–';
+}
+
+/** R multiple, e.g. "+1,25R". */
+export function rMultiple(value: string | null | undefined): string {
+  return value === null || value === undefined ? '–' : `${signed(value, 2)}R`;
+}
+
 export const STATUS_LABELS: Record<string, string> = {
   RECEIVED: 'Diterima',
   ACCEPTED: 'Lolos validasi',

@@ -18,6 +18,11 @@ export const routes: Routes = [
     loadComponent: () => import('./pages/history').then((m) => m.History),
   },
   {
+    path: 'performa',
+    title: 'Performa Grup · TradePilot',
+    loadComponent: () => import('./pages/performance').then((m) => m.Performance),
+  },
+  {
     path: 'sinyal',
     title: 'Sinyal · TradePilot',
     loadComponent: () => import('./pages/signals').then((m) => m.Signals),

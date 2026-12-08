@@ -29,9 +29,9 @@ import { PositionDetailView } from './position-detail';
           <table>
             <thead>
               <tr>
-                <th>Simbol</th><th>Arah</th><th class="num">PnL berjalan</th>
+                <th>Simbol</th><th>Grup</th><th>Arah</th><th class="num">PnL berjalan</th>
                 <th class="num">PnL terealisasi</th><th class="num">Entry</th>
-                <th class="num">Harga mark</th><th class="num">SL</th><th>Target</th>
+                <th class="num">Harga mark</th><th class="num">SL</th><th class="num">Likuidasi</th><th>Target</th>
                 <th class="num">Sisa ukuran</th><th class="num">Margin</th><th>Durasi</th>
               </tr>
             </thead>
@@ -39,6 +39,7 @@ import { PositionDetailView } from './position-detail';
               @for (p of positions(); track p.id) {
                 <tr class="clickable" [class.selected]="selected() === p.id" (click)="toggle(p.id)">
                   <td><strong>{{ p.symbol }}</strong> <span class="muted small">{{ p.leverage }}x</span></td>
+                  <td class="small group">{{ p.source_name ?? '–' }}</td>
                   <td><span class="badge" [class.long]="p.side === 'LONG'" [class.short]="p.side === 'SHORT'">{{ p.side }}</span></td>
                   <td class="num" [class]="pnlClass(p.unrealized_pnl)">
                     <strong>{{ signed(p.unrealized_pnl) }}</strong>
@@ -51,6 +52,7 @@ import { PositionDetailView } from './position-detail';
                   <td class="num">{{ price(p.entry_price) }}</td>
                   <td class="num">{{ price(p.last_mark_price) }}</td>
                   <td class="num">{{ price(p.stop_loss) }}</td>
+                  <td class="num muted">{{ price(p.liquidation_price) }}</td>
                   <td>
                     <span class="progress" [title]="p.take_profits_hit + ' dari ' + p.take_profits.length + ' target kena'">
                       @for (tp of p.take_profits; track $index) {
@@ -65,7 +67,7 @@ import { PositionDetailView } from './position-detail';
                 </tr>
                 @if (selected() === p.id) {
                   <tr>
-                    <td colspan="11"><app-position-detail [positionId]="p.id" /></td>
+                    <td colspan="13"><app-position-detail [positionId]="p.id" /></td>
                   </tr>
                 }
               }

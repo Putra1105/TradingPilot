@@ -10,12 +10,13 @@ from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 from enum import StrEnum
 
 from app.domain.enums import Side
-from app.domain.risk import QUANTITY_STEP
+from app.domain.risk import QUANTITY_STEP, approx_liquidation_distance_pct
 
 
 class CloseReason(StrEnum):
     TAKE_PROFIT = "TAKE_PROFIT"
     STOP_LOSS = "STOP_LOSS"
+    LIQUIDATION = "LIQUIDATION"
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +28,7 @@ class PositionSnapshot:
     stop_loss: Decimal
     take_profits: tuple[Decimal, ...]
     take_profits_hit: int
+    leverage: int = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +55,26 @@ def split_quantity(quantity: Decimal, parts: int) -> list[Decimal]:
     return shares
 
 
+def liquidation_price(side: Side, entry: Decimal, leverage: int) -> Decimal:
+    """Estimated isolated-margin liquidation price (same estimate the risk check uses)."""
+    distance = approx_liquidation_distance_pct(leverage) / 100
+    if side is Side.LONG:
+        return entry * (1 - distance)
+    return entry * (1 + distance)
+
+
+def _liquidated_before_stop(snapshot: PositionSnapshot, mark: Decimal) -> Decimal | None:
+    """The liquidation price if it sits between entry and stop and the mark reached it.
+
+    Only possible when risk limits were off (evaluation mode); with limits on, the stop is
+    always inside the liquidation distance and this never triggers.
+    """
+    liq = liquidation_price(snapshot.side, snapshot.entry_price, snapshot.leverage)
+    if snapshot.side is Side.LONG:
+        return liq if liq > snapshot.stop_loss and mark <= liq else None
+    return liq if liq < snapshot.stop_loss and mark >= liq else None
+
+
 def _stop_hit(snapshot: PositionSnapshot, mark: Decimal) -> bool:
     if snapshot.side is Side.LONG:
         return mark <= snapshot.stop_loss
@@ -74,6 +96,17 @@ def evaluate_mark_price(snapshot: PositionSnapshot, mark: Decimal) -> list[Fill]
     remaining = snapshot.remaining_quantity
     if remaining <= 0:
         return []
+
+    liquidated_at = _liquidated_before_stop(snapshot, mark)
+    if liquidated_at is not None:
+        return [
+            Fill(
+                reason=CloseReason.LIQUIDATION,
+                price=liquidated_at,
+                quantity=remaining,
+                pnl=pnl(snapshot.side, snapshot.entry_price, liquidated_at, remaining),
+            )
+        ]
 
     if _stop_hit(snapshot, mark):
         price = snapshot.stop_loss

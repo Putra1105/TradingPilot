@@ -162,6 +162,8 @@ class TenantSettings(TimestampMixin, Base):
     max_signal_age_seconds: Mapped[int] = mapped_column(Integer)
     # Empty list means any USDT symbol.
     allowed_symbols: Mapped[list[str]] = mapped_column(JsonType)
+    # False = signal-evaluation mode: limits off, constant risk per signal (paper only).
+    enforce_risk_limits: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
 class Position(TimestampMixin, Base):

@@ -254,3 +254,80 @@ def test_risky_but_valid_settings_are_accepted(client: TestClient, tenant: Tenan
     assert D(saved["risk_per_trade_pct"]) == D("10")
     assert saved["max_leverage"] == 125
     assert saved["live_trading_enabled"] is False
+
+
+def test_evaluation_mode_setting_and_group_performance(
+    client: TestClient, session: Session, tenant: Tenant
+) -> None:
+    headers = _headers(tenant)
+    saved = client.put(
+        "/api/v1/settings", headers=headers, json={"enforce_risk_limits": False}
+    ).json()
+    assert saved["enforce_risk_limits"] is False and saved["live_trading_enabled"] is False
+
+    winner = _open_position(session, tenant, "1")
+    winner_id = winner.id
+    apply_mark_price(session, winner, D("67000"))  # both targets: +100 on 100 risked = +1R
+    loser = _open_position(session, tenant, "2")
+    apply_mark_price(session, loser, D("63000"))  # stop: -1R
+    session.commit()
+
+    [group] = client.get("/api/v1/sources/performance", headers=headers).json()
+    assert group["name"] == "Test group"
+    assert group["signals"] == 2 and group["executed"] == 2 and group["invalid_signals"] == 0
+    assert group["closed_trades"] == 2 and group["wins"] == 1 and group["losses"] == 1
+    assert D(group["win_rate_pct"]) == D("50.00")
+    assert D(group["realized_pnl"]) == D("0")  # +100 and -100
+    assert D(group["avg_r"]) == D("0.00")  # +1.00R (100 / 100 risk) and -1.00R
+    assert group["stop_loss_closes"] == 1 and group["take_profit_closes"] == 1
+
+    history = client.get("/api/v1/positions?status=CLOSED", headers=headers).json()
+    assert {p["source_name"] for p in history} == {"Test group"}
+    assert {D(p["r_multiple"]) for p in history} == {D("1.00"), D("-1.00")}
+    detail = client.get(f"/api/v1/positions/{winner_id}", headers=headers).json()
+    assert detail["source_name"] == "Test group"
+
+    signals = client.get("/api/v1/signals", headers=headers).json()
+    assert {s["source_name"] for s in signals} == {"Test group"}
+
+
+def test_broken_signals_count_against_the_group_but_noise_does_not(
+    client: TestClient, session: Session, tenant: Tenant
+) -> None:
+    noise = "#ARB/USDT\n\nTarget Tuch 4 \u2705\n\nProfit: 56.1637%"  # result announcement
+    broken = "#BTCUSDT LONG\nEntry: 65000\nSL: 66000\nTP: 67000"  # stop on the wrong side
+    for i, text in enumerate([noise, broken]):
+        ingest_message(
+            session, make_message(tenant.id, text=text, message_id=f"n{i}"), INGESTION_CONFIG
+        )
+    session.commit()
+    [group] = client.get("/api/v1/sources/performance", headers=_headers(tenant)).json()
+    assert group["messages"] == 2 and group["non_signals"] == 1
+    assert group["signals"] == 1 and group["invalid_signals"] == 1
+    assert D(group["invalid_pct"]) == D("100.00")
+    assert group["rejection_reasons"] == {"STOP_LOSS_WRONG_SIDE": 1}
+
+
+def test_forex_messages_are_not_signals(
+    client: TestClient, session: Session, tenant: Tenant
+) -> None:
+    ingest_message(
+        session, make_message(tenant.id, text="EURUSD BUY 1.08", message_id="9"), INGESTION_CONFIG
+    )
+    session.commit()
+    [group] = client.get("/api/v1/sources/performance", headers=_headers(tenant)).json()
+    assert group["non_signals"] == 1 and group["signals"] == 0
+    assert group["invalid_signals"] == 0 and group["rejection_reasons"] == {}
+
+
+def test_limit_blocks_are_not_the_groups_fault(
+    client: TestClient, session: Session, tenant: Tenant
+) -> None:
+    from dataclasses import replace
+
+    strict = replace(INGESTION_CONFIG, limits=replace(INGESTION_CONFIG.limits, max_leverage=5))
+    ingest_message(session, make_message(tenant.id, message_id="lev"), strict)  # 10x > 5x
+    session.commit()
+    [group] = client.get("/api/v1/sources/performance", headers=_headers(tenant)).json()
+    assert group["signals"] == 1
+    assert group["blocked_by_limits"] == 1 and group["invalid_signals"] == 0

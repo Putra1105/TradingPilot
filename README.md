@@ -58,6 +58,11 @@ defaults used when a tenant's settings are first created. Only technical limits 
 enforced. Risky values are allowed, with a warning and a confirmation in the dashboard.
 Live trading is not a setting.
 
+**Signal-evaluation mode** (Pengaturan → turn off "Batasan risiko"; paper only, see ADR 0004).
+Every tradeable signal is executed so each group's quality shows. Each signal risks the same
+risk % of the starting balance. Liquidation is simulated. Broken or ambiguous signals are
+still rejected and count against the group on the Performa Grup page.
+
 Accepted signal format:
 
 ```
@@ -96,7 +101,8 @@ browser.
 |---|---|
 | Ringkasan | Equity, balance, realized and unrealized PnL, win rate, margin, system status |
 | Posisi Berjalan | Open positions with live mark price, PnL, targets hit and audit trail |
-| Riwayat Trade | Closed trades with PnL and close reason |
+| Riwayat Trade | Closed trades with group, PnL, ROE, R and close reason; filter by group |
+| Performa Grup | Per Telegram group: win rate, total PnL, average ROE and R, broken signals |
 | Sinyal | Every signal, including rejected ones with the reason |
 | Pengaturan | Risk limits and trusted Telegram groups, including groups the listener has seen |
 

@@ -10,6 +10,7 @@ import {
   Signal,
   SignalDetail,
   Source,
+  SourcePerformance,
   Summary,
   TradeEvent,
   TradingSettings,
@@ -23,9 +24,16 @@ export class Api {
     return this.http.get<Summary>('/api/v1/summary');
   }
 
-  positions(status: 'OPEN' | 'CLOSED', limit = 200): Observable<Position[]> {
-    const params = new HttpParams().set('status', status).set('limit', limit);
+  positions(status: 'OPEN' | 'CLOSED', limit = 200, sourceId?: string): Observable<Position[]> {
+    let params = new HttpParams().set('status', status).set('limit', limit);
+    if (sourceId) {
+      params = params.set('source_id', sourceId);
+    }
     return this.http.get<Position[]>('/api/v1/positions', { params });
+  }
+
+  performance(): Observable<SourcePerformance[]> {
+    return this.http.get<SourcePerformance[]>('/api/v1/sources/performance');
   }
 
   position(id: string): Observable<PositionDetail> {

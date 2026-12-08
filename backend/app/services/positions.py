@@ -26,6 +26,7 @@ def snapshot_of(position: Position) -> PositionSnapshot:
         stop_loss=position.stop_loss,
         take_profits=tuple(Decimal(tp) for tp in position.take_profits),
         take_profits_hit=position.take_profits_hit,
+        leverage=position.leverage,
     )
 
 
@@ -107,7 +108,9 @@ def _update_one(
             position_id,
             position.symbol,
             position.side,
-            "TP" + str(fill.target_index + 1) if fill.reason == CloseReason.TAKE_PROFIT else "SL",
+            "TP" + str(fill.target_index + 1)
+            if fill.reason == CloseReason.TAKE_PROFIT
+            else fill.reason,
             fill.quantity,
             fill.price,
             fill.pnl,

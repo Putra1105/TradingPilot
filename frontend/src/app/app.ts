@@ -19,6 +19,7 @@ export class App {
     { path: '/ringkasan', label: 'Ringkasan', icon: '◎' },
     { path: '/posisi', label: 'Posisi Berjalan', icon: '▶' },
     { path: '/riwayat', label: 'Riwayat Trade', icon: '☰' },
+    { path: '/performa', label: 'Performa Grup', icon: '★' },
     { path: '/sinyal', label: 'Sinyal', icon: '✉' },
     { path: '/pengaturan', label: 'Pengaturan', icon: '⚙' },
   ];

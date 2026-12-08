@@ -18,6 +18,7 @@ from redis import Redis
 from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from app.api.deps import DbSession, TenantId
 from app.core.config import Settings, get_settings
@@ -29,7 +30,7 @@ from app.core.status import (
 )
 from app.db.models import Position, Signal, SignalSource, TradeEvent
 from app.domain.enums import PositionStatus, Side, SourceKind
-from app.domain.positions import initial_margin, pnl_pct, unrealized_pnl
+from app.domain.positions import initial_margin, liquidation_price, pnl_pct, unrealized_pnl
 from app.schemas.api import TradeEventOut
 from app.schemas.dashboard import (
     CandidateChatOut,
@@ -40,6 +41,7 @@ from app.schemas.dashboard import (
     SettingsUpdate,
     SourceCreate,
     SourceOut,
+    SourcePerformanceOut,
     SourceUpdate,
     SummaryOut,
     settings_payload,
@@ -51,6 +53,7 @@ from app.services.account import (
     realized_pnl_total,
     update_settings,
 )
+from app.services.performance import initial_risk, r_multiple, source_performance
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1", tags=["dashboard"])
@@ -69,8 +72,25 @@ def get_redis() -> Redis:
 RedisClient = Annotated[Redis, Depends(get_redis)]
 
 
-def _position_out(position: Position) -> PositionOut:
+def _source_names(db: Session, tenant_id: uuid.UUID) -> dict[uuid.UUID, str]:
+    return dict(
+        db.execute(
+            select(SignalSource.id, SignalSource.name).where(SignalSource.tenant_id == tenant_id)
+        ).all()
+    )
+
+
+def _position_out(
+    position: Position, source_id: uuid.UUID | None = None, source_name: str | None = None
+) -> PositionOut:
     data = {c: getattr(position, c) for c in PositionOut.model_fields if hasattr(position, c)}
+    data["source_id"] = source_id
+    data["source_name"] = source_name
+    data["liquidation_price"] = liquidation_price(
+        Side(position.side), position.entry_price, position.leverage
+    )
+    data["initial_risk"] = initial_risk(position)
+    data["r_multiple"] = r_multiple(position) if position.status == PositionStatus.CLOSED else None
     data["unrealized_pnl"] = (
         unrealized_pnl(
             Side(position.side),
@@ -166,13 +186,24 @@ def list_positions(
     db: DbSession,
     tenant_id: TenantId,
     position_status: Annotated[Literal["OPEN", "CLOSED"] | None, Query(alias="status")] = None,
+    source_id: uuid.UUID | None = None,
     limit: Limit = 100,
 ) -> list[PositionOut]:
-    stmt = select(Position).where(Position.tenant_id == tenant_id)
+    stmt = (
+        select(Position, Signal.source_id)
+        .join(Signal, Signal.id == Position.signal_id)
+        .where(Position.tenant_id == tenant_id)
+    )
     if position_status:
         stmt = stmt.where(Position.status == position_status)
+    if source_id:
+        stmt = stmt.where(Signal.source_id == source_id)
     order = Position.closed_at.desc() if position_status == "CLOSED" else Position.opened_at.desc()
-    return [_position_out(p) for p in db.scalars(stmt.order_by(order).limit(limit))]
+    names = _source_names(db, tenant_id)
+    return [
+        _position_out(p, sid, names.get(sid))
+        for p, sid in db.execute(stmt.order_by(order).limit(limit))
+    ]
 
 
 @router.get("/positions/{position_id}", response_model=PositionDetailOut)
@@ -182,6 +213,8 @@ def get_position(db: DbSession, tenant_id: TenantId, position_id: uuid.UUID) -> 
     )
     if position is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "position not found")
+    source_id = db.scalar(select(Signal.source_id).where(Signal.id == position.signal_id))
+    out = _position_out(position, source_id, _source_names(db, tenant_id).get(source_id))
     events = db.scalars(
         select(TradeEvent)
         .where(TradeEvent.tenant_id == tenant_id, TradeEvent.entity_id == position.id)
@@ -189,7 +222,7 @@ def get_position(db: DbSession, tenant_id: TenantId, position_id: uuid.UUID) -> 
     )
     return PositionDetailOut.model_validate(
         {
-            **_position_out(position).model_dump(),
+            **out.model_dump(),
             "events": [TradeEventOut.model_validate(e) for e in events],
         }
     )
@@ -283,6 +316,12 @@ def update_source(
         source.name = body.name
     db.commit()
     return source
+
+
+@router.get("/sources/performance", response_model=list[SourcePerformanceOut])
+def sources_performance(db: DbSession, tenant_id: TenantId) -> list[dict]:
+    """Per Telegram group: signal validity, win rate, PnL, average ROE and R."""
+    return source_performance(db, tenant_id)
 
 
 @router.get("/sources/candidates", response_model=list[CandidateChatOut])
