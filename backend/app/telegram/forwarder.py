@@ -56,8 +56,10 @@ class SignalForwarder:
     ) -> bool:
         """Queue one new message. Returns True if it was queued."""
         if not self.is_trusted(chat_id):
+            logger.debug("ignored message %s from untrusted chat %s", message_id, chat_id)
             return False
         if not text or not text.strip():
+            logger.debug("ignored message %s in chat %s: no text", message_id, chat_id)
             return False  # media without a caption, service messages
         try:
             message = IncomingSignalMessage(

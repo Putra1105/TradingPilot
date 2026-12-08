@@ -8,6 +8,7 @@ replayed; they would be stale anyway.
 
 import asyncio
 import logging
+import os
 
 from redis.asyncio import Redis
 from telethon import events
@@ -87,6 +88,10 @@ async def run_listener(settings: Settings) -> None:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    # LISTENER_LOG_LEVEL=DEBUG shows every ignored message and why (Telethon stays at INFO).
+    level = os.environ.get("LISTENER_LOG_LEVEL", "INFO").upper()
+    for name in ("app.telegram", "tradepilot.telegram"):
+        logging.getLogger(name).setLevel(level)
     asyncio.run(run_listener(get_settings()))
 
 

@@ -109,6 +109,11 @@ messages posted while it was offline are not replayed.
 
 New trusted chats are picked up within `TELEGRAM_SOURCE_REFRESH_SECONDS`; no restart needed.
 
+If a message doesn't arrive, set `LISTENER_LOG_LEVEL=DEBUG` and restart the listener. Every
+ignored message is then logged with its chat id, for example
+`ignored message 55192 from untrusted chat -5464854425`. This is also a quick way to find a
+group's id: post in it and read the log.
+
 To test without waiting for a real signal, trust your own *Saved Messages* chat (its id is
 your user id, shown by `telegram-login`) and post a signal there.
 
