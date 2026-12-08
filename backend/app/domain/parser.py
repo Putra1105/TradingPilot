@@ -38,10 +38,15 @@ _ENTRY_RE = re.compile(r"^(?:ENTRY(?:\s*(?:ZONE|PRICE|POINT))?|EP)\s*[:=\-]\s*(.
 _STOP_RE = re.compile(r"^(?:SL|STOP[\s_-]*LOSS|STOP)\s*[:=\-]\s*(.*)$")
 _TP_RE = re.compile(r"^(?:TP|TAKE[\s_-]*PROFIT|TARGET)S?\s*\d{0,2}\s*[:=\-.)]\s*(.*)$")
 
+# "Leverage: 10x", "Leverage: x38", "Lev: X 20", "Leverage: Cross 10x"
 _LEVERAGE_RE = re.compile(
-    r"\b(?:LEVERAGE|LEV)\b\s*[:=\-]?\s*(?:CROSS|ISOLATED)?\s*\(?\s*(\d+(?:\.\d+)?)\s*X?\b"
+    r"\b(?:LEVERAGE|LEV)\b\s*[:=\-]?\s*(?:CROSS|ISOLATED)?\s*\(?\s*X?\s*(\d+(?:\.\d+)?)\s*X?\b"
 )
-_MARGIN_MODE_LEVERAGE_RE = re.compile(r"\b(?:CROSS|ISOLATED)\s*\(?\s*(\d+(?:\.\d+)?)\s*X\b")
+# "Cross 20x", "Isolated x20". The x is required here so a bare number is never leverage.
+_MARGIN_MODE_LEVERAGE_RE = re.compile(
+    r"\b(?:CROSS|ISOLATED)\s*\(?\s*(?:X\s*(\d+(?:\.\d+)?)\b|(\d+(?:\.\d+)?)\s*X\b)"
+)
+_LEVERAGE_KEYWORD_RE = re.compile(r"\b(?:LEVERAGE|LEV)\b")
 
 _NUMBER_RE = re.compile(r"(?<![\d.])\d+(?:\.\d+)?(?![\d.])")
 _PERCENT_RE = re.compile(r"\d+(?:\.\d+)?\s*%")
@@ -100,8 +105,11 @@ def _parse_side(text: str) -> Side:
 
 def _parse_leverage(text: str) -> int | None:
     raw = {m.group(1) for m in _LEVERAGE_RE.finditer(text)}
-    raw |= {m.group(1) for m in _MARGIN_MODE_LEVERAGE_RE.finditer(text)}
+    raw |= {m.group(1) or m.group(2) for m in _MARGIN_MODE_LEVERAGE_RE.finditer(text)}
     if not raw:
+        if _LEVERAGE_KEYWORD_RE.search(text):
+            # A leverage was given but not understood: never fall back to the default.
+            raise SignalParseError("INVALID_LEVERAGE", "leverage present but not readable")
         return None
     if len(raw) > 1:
         raise SignalParseError("AMBIGUOUS_LEVERAGE", f"several leverage values: {sorted(raw)}")

@@ -86,3 +86,56 @@ def test_rejects_too_long() -> None:
 def test_content_hash_ignores_case_and_whitespace() -> None:
     assert content_hash("#btcusdt  long\nEntry: 1") == content_hash("#BTCUSDT LONG Entry: 1")
     assert content_hash("#BTCUSDT LONG") != content_hash("#BTCUSDT SHORT")
+
+
+# Real format from a second signal group (emoji side, "Target N", leverage "x38").
+SOL_SIGNAL = """#SOL/USDT - Long\U0001f7e2
+
+Entry: 59.56
+Stop Loss: 58.982
+
+Target 1: 59.74633
+Target 2: 60.32583
+Target 3: 60.53891
+Target 4: 60.97914
+Target 5: 60.98743
+
+Leverage: x38
+"""
+
+
+def test_parses_target_list_and_prefixed_leverage() -> None:
+    signal = parse_signal(SOL_SIGNAL)
+    assert signal.symbol == "SOLUSDT"
+    assert signal.side is Side.LONG
+    assert signal.entry_low == signal.entry_high == Decimal("59.56")
+    assert signal.stop_loss == Decimal("58.982")
+    assert signal.take_profits == tuple(
+        Decimal(v) for v in ("59.74633", "60.32583", "60.53891", "60.97914", "60.98743")
+    )
+    assert signal.leverage == 38
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("Leverage: x38", 38),
+        ("Leverage: X 20", 20),
+        ("Leverage: 10x", 10),
+        ("Leverage: 10", 10),
+        ("Lev: x5", 5),
+        ("Leverage: Cross x25", 25),
+        ("Cross 20x", 20),
+        ("Isolated x15", 15),
+    ],
+)
+def test_leverage_formats(line: str, expected: int) -> None:
+    text = f"#BTCUSDT LONG\nEntry: 100\nSL: 90\nTP: 110\n{line}"
+    assert parse_signal(text).leverage == expected
+
+
+@pytest.mark.parametrize("line", ["Leverage: high", "Leverage: cross", "Lev: max"])
+def test_unreadable_leverage_is_rejected_not_defaulted(line: str) -> None:
+    with pytest.raises(SignalParseError) as info:
+        parse_signal(f"#BTCUSDT LONG\nEntry: 100\nSL: 90\nTP: 110\n{line}")
+    assert info.value.code == "INVALID_LEVERAGE"
