@@ -13,6 +13,7 @@ from datetime import timedelta
 
 from pydantic import ValidationError
 from redis import Redis
+from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -29,6 +30,8 @@ from app.services.ingestion import IngestionConfig, IngestionOutcome, ingest_mes
 logger = logging.getLogger("tradepilot.worker")
 
 RESUME_INTERVAL_SECONDS = 60
+QUEUE_BLOCK_SECONDS = 5
+REDIS_RETRY_SECONDS = 3
 
 
 def ingestion_config(settings: Settings) -> IngestionConfig:
@@ -109,11 +112,25 @@ def run() -> None:
     settings = get_settings()
     adapter = get_exchange_adapter(settings)
     session_factory = get_session_factory()
-    redis = Redis.from_url(settings.redis_url, decode_responses=True)
+    # The socket timeout must exceed the BLMOVE block time, or every idle wait times out.
+    redis = Redis.from_url(
+        settings.redis_url,
+        decode_responses=True,
+        socket_timeout=QUEUE_BLOCK_SECONDS + 10,
+        health_check_interval=30,
+    )
     inbox = settings.signal_queue_key
     processing = f"{inbox}:processing"
     dead_letter = f"{inbox}:dead"
     logger.info("worker started (exchange=%s, paper=%s)", adapter.name, not adapter.is_live)
+
+    # Single-worker deployment: anything left in "processing" was interrupted by a crash.
+    # Re-queue it; ingestion and execution are idempotent, so reprocessing is safe.
+    recovered = 0
+    while redis.lmove(processing, inbox, src="RIGHT", dest="LEFT") is not None:
+        recovered += 1
+    if recovered:
+        logger.warning("re-queued %d message(s) interrupted by a previous crash", recovered)
 
     last_resume = 0.0
     while True:
@@ -121,7 +138,14 @@ def run() -> None:
             resume_unfinished(session_factory, adapter, settings)
             last_resume = time.monotonic()
 
-        raw = redis.blmove(inbox, processing, timeout=5, src="LEFT", dest="RIGHT")
+        try:
+            raw = redis.blmove(
+                inbox, processing, timeout=QUEUE_BLOCK_SECONDS, src="LEFT", dest="RIGHT"
+            )
+        except RedisError as exc:
+            logger.warning("redis unavailable (%s); retrying in %ss", exc, REDIS_RETRY_SECONDS)
+            time.sleep(REDIS_RETRY_SECONDS)
+            continue
         if raw is None:
             continue
         try:

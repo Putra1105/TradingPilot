@@ -49,6 +49,7 @@ services:
 
   api:
     <<: *backend
+    restart: unless-stopped
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -57,6 +58,7 @@ services:
 
   worker:
     <<: *backend
+    restart: unless-stopped
     command: ["python", "-m", "app.workers.signal_worker"]
     depends_on:
       migrate:
