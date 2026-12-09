@@ -63,6 +63,13 @@ Every tradeable signal is executed so each group's quality shows. Each signal ri
 risk % of the starting balance. Liquidation is simulated. Broken or ambiguous signals are
 still rejected and count against the group on the Performa Grup page.
 
+**Position sizing** (Pengaturan → Ukuran posisi):
+
+- *Risiko %*: the size is chosen so a stop loss costs exactly the risk % of the balance.
+- *Margin tetap*: every signal gets the same margin, for example 10 USDT × the signal's
+  leverage. If the stop would then lose more than the risk % (shown as "Rugi maksimum per
+  trade"), the position is shrunk to that cap. It is never rejected for this reason.
+
 Accepted signal format:
 
 ```

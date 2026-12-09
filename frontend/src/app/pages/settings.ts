@@ -52,8 +52,8 @@ import { FieldName, Warning, fieldErrors, riskWarnings } from '../risk-warnings'
             <ul>
               <li>Max leverage, jarak SL maksimum, simbol yang diizinkan, dan sisa margin
                 <strong>tidak dipakai</strong>, jadi sinyal tidak ditolak karena batasan.</li>
-              <li>Setiap sinyal diberi risiko sama: <strong>risiko per trade % dari saldo awal</strong>,
-                agar perbandingan antar grup adil.</li>
+              <li>Ukuran posisi dihitung dari <strong>saldo awal</strong> (bukan saldo berjalan) agar
+                perbandingan antar grup adil.</li>
               <li>Likuidasi <strong>disimulasikan</strong>: kalau SL sinyal lebih jauh dari harga
                 likuidasi, posisi bisa ditutup sebagai likuidasi.</li>
               <li>Tetap ditolak: sinyal tidak valid (SL/TP salah sisi, isi ambigu), duplikat,
@@ -61,10 +61,42 @@ import { FieldName, Warning, fieldErrors, riskWarnings } from '../risk-warnings'
             </ul>
           </div>
         }
+        <h3 class="sub">Ukuran posisi</h3>
+        <div class="sizing">
+          <label class="option" [class.selected]="values().position_sizing === 'FIXED_MARGIN'">
+            <input type="radio" value="FIXED_MARGIN" formControlName="position_sizing" />
+            <span>
+              <strong>Margin tetap per trade</strong><br />
+              <span class="small muted">Setiap sinyal masuk dengan margin yang sama (× leverage sinyal).</span>
+            </span>
+          </label>
+          <label class="option" [class.selected]="values().position_sizing === 'RISK'">
+            <input type="radio" value="RISK" formControlName="position_sizing" />
+            <span>
+              <strong>Risiko % per trade</strong><br />
+              <span class="small muted">Ukuran disesuaikan agar rugi saat SL selalu sama.</span>
+            </span>
+          </label>
+        </div>
+        @if (values().position_sizing === 'FIXED_MARGIN') {
+          <label class="field margin-field">
+            Margin per trade (USDT)
+            <input inputmode="decimal" formControlName="fixed_margin_usdt" [class.invalid]="fixedMarginError()" />
+            @if (fixedMarginError(); as err) {
+              <span class="field-error">{{ err }}</span>
+            } @else {
+              <span class="hint">
+                Contoh: 10 → sinyal 20x membuka posisi senilai 200 USDT. Kalau rugi saat SL
+                melebihi "Rugi maksimum per trade" di bawah, ukuran posisi dikecilkan sampai pas.
+              </span>
+            }
+          </label>
+        }
+
         <div class="fields">
           @for (f of fields; track f.name) {
             <label class="field" [class.wide]="f.name === 'allowed_symbols'">
-              {{ f.label }}
+              {{ labelFor(f.name, f.label) }}
               <input
                 [type]="f.type"
                 [attr.inputmode]="f.type === 'text' ? 'decimal' : null"
@@ -76,7 +108,7 @@ import { FieldName, Warning, fieldErrors, riskWarnings } from '../risk-warnings'
               @if (errorFor(f.name); as err) {
                 <span class="field-error">{{ err }}</span>
               } @else {
-                <span class="hint">{{ f.hint }}</span>
+                <span class="hint">{{ hintFor(f.name, f.hint) }}</span>
               }
               @for (w of warningsFor(f.name); track w.text) {
                 <span class="field-warn">⚠ {{ w.text }}</span>
@@ -173,6 +205,12 @@ import { FieldName, Warning, fieldErrors, riskWarnings } from '../risk-warnings'
     .cols { grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); align-items: start; margin-bottom: 14px; }
     .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
     .wide { grid-column: 1 / -1; }
+    h3.sub { font-size: 13px; margin: 4px 0 8px; }
+    .sizing { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+    .option { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+    .option.selected { border-color: var(--accent); background: var(--accent-soft); }
+    .option input { width: auto; margin-top: 3px; accent-color: var(--accent); }
+    .margin-field { margin-bottom: 16px; }
     .toggle { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; margin: 4px 0 14px; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
     .toggle input { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--accent); flex: none; }
     .notice ul { margin: 6px 0 0; padding-left: 18px; }
@@ -211,6 +249,8 @@ export class Settings {
     paper_starting_balance: ['10000'],
     allowed_symbols: [''],
     enforce_risk_limits: [true],
+    position_sizing: ['RISK' as 'RISK' | 'FIXED_MARGIN'],
+    fixed_margin_usdt: ['10'],
   });
 
   private readonly values = toSignal(
@@ -218,7 +258,19 @@ export class Settings {
     { initialValue: this.form.getRawValue() },
   );
   protected readonly errors = computed(() => fieldErrors(this.values()));
-  protected readonly hasErrors = computed(() => Object.keys(this.errors()).length > 0);
+  protected readonly fixedMarginError = computed(() => {
+    const v = this.values();
+    if (v.position_sizing !== 'FIXED_MARGIN') {
+      return '';
+    }
+    const text = String(v.fixed_margin_usdt ?? '').trim();
+    return /^\d+(\.\d+)?$/.test(text) && Number(text) > 0
+      ? ''
+      : 'Isi angka di atas 0, desimal pakai titik (contoh 10 atau 12.5).';
+  });
+  protected readonly hasErrors = computed(
+    () => Object.keys(this.errors()).length > 0 || !!this.fixedMarginError(),
+  );
   protected readonly warnings = computed(() =>
     this.values().enforce_risk_limits ? riskWarnings(this.values()) : [],
   );
@@ -258,12 +310,28 @@ export class Settings {
     paper_starting_balance: 'Saldo awal',
     allowed_symbols: 'Simbol',
     enforce_risk_limits: 'Batasan risiko',
+    position_sizing: 'Ukuran posisi',
+    fixed_margin_usdt: 'Margin per trade',
   };
 
   constructor() {
     this.loadSettings();
     this.loadHistory();
     poll(() => this.loadSources(), 15000);
+  }
+
+  protected labelFor(field: string, fallback: string): string {
+    if (field === 'risk_per_trade_pct' && this.values().position_sizing === 'FIXED_MARGIN') {
+      return 'Rugi maksimum per trade (% total aset)';
+    }
+    return fallback;
+  }
+
+  protected hintFor(field: string, fallback: string): string {
+    if (field === 'risk_per_trade_pct' && this.values().position_sizing === 'FIXED_MARGIN') {
+      return 'Batas rugi saat SL kena. Posisi dikecilkan bila margin tetap akan rugi lebih dari ini.';
+    }
+    return fallback;
   }
 
   protected errorFor(field: string): string | undefined {
@@ -300,6 +368,10 @@ export class Settings {
         .map((s) => s.trim().toUpperCase())
         .filter(Boolean),
       enforce_risk_limits: v.enforce_risk_limits,
+      position_sizing: v.position_sizing,
+      ...(v.position_sizing === 'FIXED_MARGIN'
+        ? { fixed_margin_usdt: String(v.fixed_margin_usdt).trim() }
+        : {}),
     };
     this.saving.set(true);
     this.api.updateSettings(changes).subscribe({
@@ -363,6 +435,12 @@ export class Settings {
     if (Array.isArray(value)) {
       return value.join(', ') || 'semua';
     }
+    if (value === 'FIXED_MARGIN') {
+      return 'margin tetap';
+    }
+    if (value === 'RISK') {
+      return 'risiko %';
+    }
     if (typeof value === 'boolean') {
       return value ? 'aktif' : 'mati (mode evaluasi)';
     }
@@ -380,6 +458,8 @@ export class Settings {
       paper_starting_balance: trimZeros(s.paper_starting_balance),
       allowed_symbols: s.allowed_symbols.join(', '),
       enforce_risk_limits: s.enforce_risk_limits,
+      position_sizing: s.position_sizing,
+      fixed_margin_usdt: trimZeros(s.fixed_margin_usdt),
     });
   }
 

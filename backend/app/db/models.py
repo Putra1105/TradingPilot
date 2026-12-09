@@ -164,6 +164,9 @@ class TenantSettings(TimestampMixin, Base):
     allowed_symbols: Mapped[list[str]] = mapped_column(JsonType)
     # False = signal-evaluation mode: limits off, constant risk per signal (paper only).
     enforce_risk_limits: Mapped[bool] = mapped_column(Boolean, default=True)
+    # RISK (risk % per trade) or FIXED_MARGIN (fixed USDT margin, loss capped at risk %).
+    position_sizing: Mapped[str] = mapped_column(String(16), default="RISK")
+    fixed_margin_usdt: Mapped[Decimal] = mapped_column(DecimalType(), default=Decimal("10"))
 
 
 class Position(TimestampMixin, Base):

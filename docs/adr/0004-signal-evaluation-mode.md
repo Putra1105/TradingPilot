@@ -44,6 +44,12 @@ signal is tradeable at all.
 8. **Verdict thresholds** on the dashboard: "Data kurang" under 5 closed trades, "Bagus" at
    average R ≥ +0.2, "Jelek" at ≤ −0.2. These are display-only heuristics.
 
+9. **Fixed-margin sizing (migration 0004).** Tenant setting `position_sizing` takes
+   `RISK` (default, as in decision 4) or `FIXED_MARGIN`. With fixed margin, quantity =
+   `fixed_margin_usdt` × leverage ÷ entry, capped so the loss at the stop is at most
+   `risk_per_trade_pct` of the balance. The size is shrunk, never rejected. Group comparison
+   stays fair because it uses R and ROE, which do not depend on size.
+
 ## Consequences
 
 - Paper results flatter real trading: no fees, slippage or funding, and fills exactly at the

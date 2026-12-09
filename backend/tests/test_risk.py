@@ -177,3 +177,37 @@ def test_evaluation_mode_still_rejects_incoherent_signals() -> None:
     with pytest.raises(RiskViolation) as info:
         build_trade_plan(replace(LONG, leverage=200), EVAL, BALANCE)
     assert info.value.code == "LEVERAGE_EXCEEDED"  # beyond Binance's 125x
+
+
+FIXED = replace(LIMITS, enforce=False, sizing_mode="FIXED_MARGIN", fixed_margin_usdt=D("10"))
+
+
+def test_fixed_margin_sizing_uses_the_margin() -> None:
+    # The real KAS signal: SHORT 0.02722, SL 0.02933, 13x. $10 margin = $130 position.
+    kas = ParsedSignal(
+        symbol="KASUSDT",
+        side=Side.SHORT,
+        entry_low=D("0.02722"),
+        entry_high=D("0.02722"),
+        stop_loss=D("0.02933"),
+        take_profits=(D("0.0261"),),
+        leverage=13,
+    )
+    plan = build_trade_plan(kas, FIXED, BALANCE)
+    assert plan.margin <= D("10") and plan.margin > D("9.99")
+    assert plan.notional <= D("130")
+    assert plan.risk_amount < D("100")  # stop costs ~10 USDT, well under 1% of 10000
+
+
+def test_fixed_margin_is_shrunk_when_the_stop_would_lose_too_much() -> None:
+    # $1000 margin at 10x on BTC = 0.153 BTC; the 1250 stop would lose ~191 > 100 (1%).
+    big = replace(FIXED, fixed_margin_usdt=D("1000"))
+    plan = build_trade_plan(LONG, big, BALANCE)
+    assert plan.quantity == D("0.08")  # capped to the 100 USDT maximum loss
+    assert plan.risk_amount == D("100")
+    assert plan.margin < D("1000")
+
+
+def test_risk_sizing_is_unchanged_by_the_fixed_margin_value() -> None:
+    plan = build_trade_plan(LONG, replace(LIMITS, fixed_margin_usdt=D("1")), BALANCE)
+    assert plan.quantity == D("0.08")

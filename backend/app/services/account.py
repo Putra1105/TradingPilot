@@ -23,6 +23,8 @@ EDITABLE_FIELDS = (
     "max_signal_age_seconds",
     "allowed_symbols",
     "enforce_risk_limits",
+    "position_sizing",
+    "fixed_margin_usdt",
 )
 
 
@@ -50,6 +52,9 @@ def get_or_create_settings(
             max_stop_loss_distance_pct=defaults.max_stop_loss_distance_pct,
             max_signal_age_seconds=defaults.max_signal_age_seconds,
             allowed_symbols=sorted(defaults.risk_limits().allowed_symbols or []),
+            enforce_risk_limits=True,
+            position_sizing=defaults.position_sizing,
+            fixed_margin_usdt=defaults.fixed_margin_usdt,
         )
         session.add(row)
         session.flush()
@@ -87,6 +92,8 @@ def risk_limits(row: TenantSettings, *, paper: bool = True) -> RiskLimits:
     return RiskLimits(
         # Limits can only be switched off for paper trading.
         enforce=row.enforce_risk_limits or not paper,
+        sizing_mode=row.position_sizing,
+        fixed_margin_usdt=row.fixed_margin_usdt,
         max_leverage=row.max_leverage,
         default_leverage=row.default_leverage,
         risk_per_trade_pct=row.risk_per_trade_pct,

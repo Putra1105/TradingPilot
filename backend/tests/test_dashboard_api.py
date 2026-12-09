@@ -331,3 +331,17 @@ def test_limit_blocks_are_not_the_groups_fault(
     [group] = client.get("/api/v1/sources/performance", headers=_headers(tenant)).json()
     assert group["signals"] == 1
     assert group["blocked_by_limits"] == 1 and group["invalid_signals"] == 0
+
+
+def test_fixed_margin_sizing_setting(client: TestClient, tenant: Tenant) -> None:
+    headers = _headers(tenant)
+    default = client.get("/api/v1/settings", headers=headers).json()
+    assert default["position_sizing"] == "RISK" and D(default["fixed_margin_usdt"]) == D("10")
+    saved = client.put(
+        "/api/v1/settings",
+        headers=headers,
+        json={"position_sizing": "FIXED_MARGIN", "fixed_margin_usdt": "25"},
+    ).json()
+    assert saved["position_sizing"] == "FIXED_MARGIN" and D(saved["fixed_margin_usdt"]) == D("25")
+    for bad in ({"position_sizing": "ALL_IN"}, {"fixed_margin_usdt": "0"}):
+        assert client.put("/api/v1/settings", headers=headers, json=bad).status_code == 422

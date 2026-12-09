@@ -2,7 +2,7 @@ import re
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -25,6 +25,8 @@ class SettingsOut(_ReadModel):
     max_signal_age_seconds: int
     allowed_symbols: list[str]
     enforce_risk_limits: bool
+    position_sizing: str
+    fixed_margin_usdt: Money
     # Read-only: fixed by the environment and code, never editable from the dashboard.
     paper_trading_enabled: bool
     live_trading_enabled: bool
@@ -46,6 +48,8 @@ class SettingsUpdate(BaseModel):
     max_signal_age_seconds: int | None = Field(default=None, ge=10, le=86400)
     allowed_symbols: list[str] | None = Field(default=None, max_length=500)
     enforce_risk_limits: bool | None = None
+    position_sizing: Literal["RISK", "FIXED_MARGIN"] | None = None
+    fixed_margin_usdt: Money | None = Field(default=None, gt=0, le=Decimal("1000000000"))
 
     @field_validator("allowed_symbols")
     @classmethod

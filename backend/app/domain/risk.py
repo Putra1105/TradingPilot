@@ -10,6 +10,8 @@ QUANTITY_STEP = Decimal("0.00000001")
 HUNDRED = Decimal(100)
 # Allowance subtracted from 100/leverage when estimating the liquidation distance.
 MAINTENANCE_MARGIN_PCT = Decimal("0.5")
+SIZING_RISK = "RISK"
+SIZING_FIXED_MARGIN = "FIXED_MARGIN"
 # Binance USD-M Futures maximum leverage: a technical bound, applied in every mode.
 EXCHANGE_MAX_LEVERAGE = 125
 
@@ -32,6 +34,11 @@ class RiskLimits:
     # quality can be measured. Coherence checks (SL/TP sides, TP order, Binance's leverage
     # range) still apply; liquidation is simulated by the position monitor instead.
     enforce: bool = True
+    # RISK: size so a stop loss costs risk_per_trade_pct of the balance.
+    # FIXED_MARGIN: put fixed_margin_usdt of margin on every signal (x its leverage), shrunk
+    # only when the stop would then cost more than risk_per_trade_pct of the balance.
+    sizing_mode: str = "RISK"
+    fixed_margin_usdt: Decimal = Decimal("10")
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +131,11 @@ def build_trade_plan(
 
     risk_budget = balance * limits.risk_per_trade_pct / HUNDRED
     quantity_by_risk = risk_budget / stop_distance
+    if limits.sizing_mode == SIZING_FIXED_MARGIN:
+        if limits.fixed_margin_usdt <= 0:
+            raise RiskViolation("POSITION_TOO_SMALL", "fixed margin must be positive")
+        # The fixed margin, unless the stop would then lose more than the risk budget.
+        quantity_by_risk = min(limits.fixed_margin_usdt * leverage / entry, quantity_by_risk)
     if limits.enforce:
         margin_available = balance if available_margin is None else available_margin
         if margin_available <= 0:

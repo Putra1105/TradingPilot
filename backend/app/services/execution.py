@@ -161,6 +161,7 @@ def _create_pending_order(
             if context.available_margin is None
             else str(context.available_margin),
             "risk_limits_enforced": context.limits.enforce,
+            "sizing": context.limits.sizing_mode,
         },
     )
     session.add(order)

@@ -117,6 +117,8 @@ export interface TradingSettings {
   max_signal_age_seconds: number;
   allowed_symbols: string[];
   enforce_risk_limits: boolean;
+  position_sizing: 'RISK' | 'FIXED_MARGIN';
+  fixed_margin_usdt: Decimal;
   paper_trading_enabled: boolean;
   live_trading_enabled: boolean;
   updated_at: string;
@@ -133,6 +135,8 @@ export type SettingsUpdate = Partial<
     | 'max_signal_age_seconds'
     | 'allowed_symbols'
     | 'enforce_risk_limits'
+    | 'position_sizing'
+    | 'fixed_margin_usdt'
   >
 >;
 
