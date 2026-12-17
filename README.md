@@ -133,7 +133,7 @@ sudo /opt/tradepilot/deploy/install.sh --domain trade.example.com --email you@ex
 | `tradepilot update` | `git pull` and re-run the installer |
 | `tradepilot telegram-login` | Log in to Telegram, then start the listener |
 | `tradepilot telegram-chats` | List your chats with their ids |
-| `tradepilot add-source <tenant-id> <chat-id> "Name"` | Trust a signal group |
+| `tradepilot add-source <chat-id> "Name"` | Trust a signal group (uses the tenant in `.env`) |
 | `tradepilot tenant-id` | Print the tenant id |
 | `tradepilot web-password` | New dashboard password (domain mode) |
 

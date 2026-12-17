@@ -21,7 +21,8 @@ Usage: sudo tradepilot <command>
   update            git pull and re-run the installer (keeps data and settings)
   telegram-login    log in to your Telegram account, then start the listener
   telegram-chats    list your Telegram chats with their ids
-  add-source <tenant-id> <chat-id> "Name"   trust a signal group
+  add-source <chat-id> "Name"   trust a signal group (tenant from .env;
+                    pass a tenant id first to use another tenant)
   tenant-id         print the tenant id used by the dashboard
   web-password      set a new dashboard password (public domain mode)
 EOF
@@ -102,8 +103,16 @@ case "$cmd" in
         systemctl reload nginx
         echo "Dashboard user: admin   new password: $password"
         ;;
-    add-source | add-tenant)
-        cli "$cmd" "$@"
+    add-source)
+        if (($# == 2)); then
+            tenant=$(sed -n 's/^TELEGRAM_TENANT_ID=//p' "$BACKEND/.env")
+            [[ -n $tenant ]] || { echo "TELEGRAM_TENANT_ID is not set: run sudo tradepilot config" >&2; exit 1; }
+            set -- "$tenant" "$@"
+        fi
+        cli add-source "$@"
+        ;;
+    add-tenant)
+        cli add-tenant "$@"
         ;;
     help | -h | --help)
         usage
