@@ -1,5 +1,6 @@
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -122,3 +123,24 @@ def test_old_signal_is_rejected_as_stale(session: Session, tenant: Tenant) -> No
     result = ingest_message(session, make_message(tenant.id, received_at=sent), INGESTION_CONFIG)
     assert result.outcome is IngestionOutcome.REJECTED
     assert result.reject_code == "STALE_SIGNAL"
+
+
+NO_STOP_SIGNAL = "#BTCUSDT LONG\nEntry: 65000\nTP: 66000"
+
+
+def test_signal_without_stop_is_rejected_unless_default_is_on(
+    session: Session, tenant: Tenant
+) -> None:
+    off = ingest_message(session, make_message(tenant.id, text=NO_STOP_SIGNAL), INGESTION_CONFIG)
+    assert off.outcome is IngestionOutcome.REJECTED and off.reject_code == "NO_STOP_LOSS"
+
+    config = replace(INGESTION_CONFIG, default_stop_loss_pct=Decimal("2"))
+    on = ingest_message(
+        session, make_message(tenant.id, text=NO_STOP_SIGNAL + " 67000", message_id="2"), config
+    )
+    session.commit()
+    assert on.outcome is IngestionOutcome.ACCEPTED
+    signal = session.get(Signal, on.signal_id)
+    assert signal is not None
+    assert signal.stop_loss == Decimal("63700")
+    assert signal.stop_loss_is_default is True

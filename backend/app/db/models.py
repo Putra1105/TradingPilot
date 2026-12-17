@@ -91,6 +91,8 @@ class Signal(TimestampMixin, Base):
     entry_low: Mapped[Decimal | None] = mapped_column(DecimalType())
     entry_high: Mapped[Decimal | None] = mapped_column(DecimalType())
     stop_loss: Mapped[Decimal | None] = mapped_column(DecimalType())
+    # True when the signal had no stop loss and the tenant's default % was used.
+    stop_loss_is_default: Mapped[bool] = mapped_column(Boolean, default=False)
     take_profits: Mapped[list[str] | None] = mapped_column(JsonType)
     leverage: Mapped[int | None] = mapped_column(Integer)
 
@@ -167,6 +169,9 @@ class TenantSettings(TimestampMixin, Base):
     # RISK (risk % per trade) or FIXED_MARGIN (fixed USDT margin, loss capped at risk %).
     position_sizing: Mapped[str] = mapped_column(String(16), default="RISK")
     fixed_margin_usdt: Mapped[Decimal] = mapped_column(DecimalType(), default=Decimal("10"))
+    # Off: signals without a stop loss are rejected. On: a stop is placed this % from entry.
+    default_stop_loss_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    default_stop_loss_pct: Mapped[Decimal] = mapped_column(DecimalType(), default=Decimal("5"))
 
 
 class Position(TimestampMixin, Base):

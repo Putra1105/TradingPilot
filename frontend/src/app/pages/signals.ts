@@ -48,7 +48,7 @@ import { Signal, SignalDetail, TradeEvent } from '../models';
                       }
                     </td>
                     <td class="num">{{ entry(s) }}</td>
-                    <td class="num">{{ price(s.stop_loss) }}</td>
+                    <td class="num">{{ price(s.stop_loss) }}@if (s.stop_loss_is_default) { <span class="badge" title="Sinyal tidak memberi SL; dipasang dari pengaturan SL default">SL default</span> }</td>
                     <td class="num">{{ s.leverage ? s.leverage + 'x' : '–' }}</td>
                     <td><span class="badge" [class]="s.status">{{ statusLabel(s.status) }}</span></td>
                     <td class="small">{{ reason(s.reject_code) }}</td>
@@ -84,7 +84,7 @@ import { Signal, SignalDetail, TradeEvent } from '../models';
           @if (d.take_profits?.length) {
             <h3>Hasil baca</h3>
             <p class="small">
-              Entry {{ entry(d) }} · SL {{ price(d.stop_loss) }} · {{ d.leverage ? d.leverage + 'x' : 'leverage default' }}<br />
+              Entry {{ entry(d) }} · SL {{ price(d.stop_loss) }}{{ d.stop_loss_is_default ? ' (SL default)' : '' }} · {{ d.leverage ? d.leverage + 'x' : 'leverage default' }}<br />
               TP: {{ targets(d) }}
             </p>
           }

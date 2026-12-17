@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     risk_per_trade_pct: Decimal = Field(default=Decimal("1"), gt=0, le=100)
     position_sizing: Literal["RISK", "FIXED_MARGIN"] = "RISK"
     fixed_margin_usdt: Decimal = Field(default=Decimal("10"), gt=0)
+    # Signals without a stop loss are rejected unless this is on; then the stop is placed
+    # default_stop_loss_pct % from the entry and the trade is marked as using it.
+    default_stop_loss_enabled: bool = False
+    default_stop_loss_pct: Decimal = Field(default=Decimal("5"), gt=0, lt=100)
     max_leverage: int = Field(default=20, ge=1, le=125)
     default_leverage: int = Field(default=5, ge=1, le=125)
     max_stop_loss_distance_pct: Decimal = Field(default=Decimal("15"), gt=0, lt=100)

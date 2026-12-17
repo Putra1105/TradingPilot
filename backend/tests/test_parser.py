@@ -139,3 +139,67 @@ def test_unreadable_leverage_is_rejected_not_defaulted(line: str) -> None:
     with pytest.raises(SignalParseError) as info:
         parse_signal(f"#BTCUSDT LONG\nEntry: 100\nSL: 90\nTP: 110\n{line}")
     assert info.value.code == "INVALID_LEVERAGE"
+
+
+BTW_SIGNAL = """$BTW/USDT
+
+Long
+Add more around $2
+Leverage 5X
+
+Target
+$2.22
+$2.26
+$2.32
+$2.40
+$2.70
+"""
+
+
+def test_signal_without_stop_loss_is_rejected_by_default() -> None:
+    with pytest.raises(SignalParseError) as exc:
+        parse_signal(BTW_SIGNAL)
+    assert exc.value.code == "NO_STOP_LOSS"
+
+
+def test_default_stop_loss_for_long_around_entry_and_target_heading() -> None:
+    signal = parse_signal(BTW_SIGNAL, default_stop_loss_pct=Decimal("5"))
+    assert signal.symbol == "BTWUSDT"
+    assert signal.side is Side.LONG
+    assert signal.entry_low == signal.entry_high == Decimal("2")
+    assert signal.stop_loss == Decimal("1.9")
+    assert signal.stop_loss_is_default is True
+    assert signal.take_profits == tuple(
+        Decimal(v) for v in ("2.22", "2.26", "2.32", "2.40", "2.70")
+    )
+    assert signal.leverage == 5
+
+
+def test_default_stop_loss_for_short_uses_top_of_zone() -> None:
+    text = "#ETHUSDT SHORT\nEntry: 100 - 110\nTP: 90"
+    signal = parse_signal(text, default_stop_loss_pct=Decimal("10"))
+    assert signal.stop_loss == Decimal("121")
+    assert signal.stop_loss_is_default is True
+
+
+def test_given_stop_loss_is_never_replaced() -> None:
+    signal = parse_signal(
+        "#BTCUSDT LONG\nEntry: 100\nSL: 95\nTP: 110", default_stop_loss_pct=Decimal("1")
+    )
+    assert signal.stop_loss == Decimal("95")
+    assert signal.stop_loss_is_default is False
+
+
+def test_unreadable_stop_loss_is_not_replaced_by_default() -> None:
+    with pytest.raises(SignalParseError) as exc:
+        parse_signal(
+            "#BTCUSDT LONG\nEntry: 100\nSL: soon\nTP: 110", default_stop_loss_pct=Decimal("5")
+        )
+    assert exc.value.code == "NO_STOP_LOSS"
+
+
+def test_target_list_ends_at_the_next_text_line() -> None:
+    text = "#BTCUSDT LONG\nEntry: 100\nTargets\n110\n120\nSL: 95\nNot financial advice 2024"
+    signal = parse_signal(text)
+    assert signal.take_profits == (Decimal("110"), Decimal("120"))
+    assert signal.stop_loss == Decimal("95")

@@ -50,6 +50,18 @@ signal is tradeable at all.
    `risk_per_trade_pct` of the balance. The size is shrunk, never rejected. Group comparison
    stays fair because it uses R and ROE, which do not depend on size.
 
+10. **Default stop loss (migration 0005).** Some groups post signals with no stop loss.
+    These are still rejected (`NO_STOP_LOSS`) unless the tenant turns on
+    `default_stop_loss_enabled`. Then the parser places the stop `default_stop_loss_pct` %
+    beyond the worst edge of the entry zone (below the low for LONG, above the high for
+    SHORT), and the signal is marked `stop_loss_is_default`. The dashboard shows an
+    "SL default" badge on such signals and positions, and the PENDING order event records
+    the flag. A stop the group did write is always used as written, and a stop line that
+    cannot be read is never replaced. The parser also reads an entry written as
+    "around 2" / "Add more around $2", and targets listed one per line under a bare
+    "Target" heading. Trade-off: results of default-stop trades measure the group's entries
+    and targets together with our chosen stop, not the group's own risk call.
+
 ## Consequences
 
 - Paper results flatter real trading: no fees, slippage or funding, and fills exactly at the

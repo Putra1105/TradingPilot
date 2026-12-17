@@ -1,0 +1,6 @@
+[Unit]
+Description=TradePilot paper trading (all services)
+Wants=tradepilot-api.service tradepilot-worker.service tradepilot-monitor.service
+
+[Install]
+WantedBy=multi-user.target

@@ -53,6 +53,7 @@ export interface Position {
   remaining_quantity: Decimal;
   leverage: number;
   stop_loss: Decimal;
+  stop_loss_is_default: boolean;
   take_profits: Decimal[];
   take_profits_hit: number;
   status: 'OPEN' | 'CLOSED';
@@ -88,6 +89,7 @@ export interface Signal {
   entry_low: Decimal | null;
   entry_high: Decimal | null;
   stop_loss: Decimal | null;
+  stop_loss_is_default: boolean;
   take_profits: Decimal[] | null;
   leverage: number | null;
   received_at: string;
@@ -119,6 +121,8 @@ export interface TradingSettings {
   enforce_risk_limits: boolean;
   position_sizing: 'RISK' | 'FIXED_MARGIN';
   fixed_margin_usdt: Decimal;
+  default_stop_loss_enabled: boolean;
+  default_stop_loss_pct: Decimal;
   paper_trading_enabled: boolean;
   live_trading_enabled: boolean;
   updated_at: string;
@@ -137,6 +141,8 @@ export type SettingsUpdate = Partial<
     | 'enforce_risk_limits'
     | 'position_sizing'
     | 'fixed_margin_usdt'
+    | 'default_stop_loss_enabled'
+    | 'default_stop_loss_pct'
   >
 >;
 

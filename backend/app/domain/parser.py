@@ -10,6 +10,11 @@ leading emojis or bullets are ignored, one field per line):
     TP1: 66000
     TP2: 67000                  (or several targets on one line: "TP: 66000 - 67000")
     Leverage: 10x               (optional; "Cross 10x" / "Isolated 10x" also accepted)
+
+Also read: an entry written as "Entry around 2" / "Add more around $2", and targets listed
+one per line under a bare "Target" heading. A signal without a stop loss is rejected
+unless the caller passes default_stop_loss_pct; the stop is then placed that far from the
+entry and the signal is marked stop_loss_is_default.
 """
 
 import hashlib
@@ -37,6 +42,15 @@ _LINE_PREFIX_JUNK = re.compile(r"^[^A-Z0-9]+")
 _ENTRY_RE = re.compile(r"^(?:ENTRY(?:\s*(?:ZONE|PRICE|POINT))?|EP)\s*[:=\-]\s*(.*)$")
 _STOP_RE = re.compile(r"^(?:SL|STOP[\s_-]*LOSS|STOP)\s*[:=\-]\s*(.*)$")
 _TP_RE = re.compile(r"^(?:TP|TAKE[\s_-]*PROFIT|TARGET)S?\s*\d{0,2}\s*[:=\-.)]\s*(.*)$")
+# "Entry around 2", "Add more around $2", "Buy near 2.1"
+_ENTRY_AROUND_RE = re.compile(
+    r"^(?:(?:ADD\s+MORE|ENTRY|ENTER|BUY|SELL|LONG|SHORT)\s+)?(?:AROUND|NEAR)\b\s*[:=\-]?\s*(.*)$"
+)
+# A bare "Target" / "Targets" / "TP" heading: the prices follow, one per line.
+_TP_HEADING_RE = re.compile(r"^(?:TP|TAKE[\s_-]*PROFIT|TARGET)S?\s*[:=\-]?\s*$")
+_PRICE_ONLY_RE = re.compile(r"^\d+(?:\.\d+)?$")
+_PRICE_STEP = Decimal("0.0000000001")
+HUNDRED = Decimal(100)
 
 # "Leverage: 10x", "Leverage: x38", "Lev: X 20", "Leverage: Cross 10x"
 _LEVERAGE_RE = re.compile(
@@ -119,7 +133,18 @@ def _parse_leverage(text: str) -> int | None:
     return int(value)
 
 
-def parse_signal(text: str, *, max_length: int = 4000) -> ParsedSignal:
+def _default_stop(side: Side, entry_low: Decimal, entry_high: Decimal, pct: Decimal) -> Decimal:
+    """Stop placed pct % beyond the worst edge of the entry zone."""
+    if side == Side.LONG:
+        stop = entry_low * (HUNDRED - pct) / HUNDRED
+    else:
+        stop = entry_high * (HUNDRED + pct) / HUNDRED
+    return stop.quantize(_PRICE_STEP).normalize()
+
+
+def parse_signal(
+    text: str, *, max_length: int = 4000, default_stop_loss_pct: Decimal | None = None
+) -> ParsedSignal:
     if not text or not text.strip():
         raise SignalParseError("EMPTY", "message is empty")
     if len(text) > max_length:
@@ -133,12 +158,22 @@ def parse_signal(text: str, *, max_length: int = 4000) -> ParsedSignal:
     entry_lines: list[list[Decimal]] = []
     stop_lines: list[list[Decimal]] = []
     take_profits: list[Decimal] = []
+    in_target_list = False
     for raw_line in upper.splitlines():
         line = _LINE_PREFIX_JUNK.sub("", raw_line).strip()
-        if match := _ENTRY_RE.match(line):
+        if in_target_list:
+            if not line:
+                continue
+            if _PRICE_ONLY_RE.match(line):
+                take_profits.extend(_numbers(line, "take profit"))
+                continue
+            in_target_list = False
+        if (match := _ENTRY_RE.match(line)) or (match := _ENTRY_AROUND_RE.match(line)):
             entry_lines.append(_numbers(match.group(1), "entry"))
         elif match := _STOP_RE.match(line):
             stop_lines.append(_numbers(match.group(1), "stop loss"))
+        elif _TP_HEADING_RE.match(line):
+            in_target_list = True
         elif match := _TP_RE.match(line):
             take_profits.extend(_numbers(match.group(1), "take profit"))
 
@@ -150,10 +185,20 @@ def parse_signal(text: str, *, max_length: int = 4000) -> ParsedSignal:
     if len(entry_values) > 2:
         raise SignalParseError("AMBIGUOUS_ENTRY", "entry must be one price or a two-price zone")
 
-    if not stop_lines or not stop_lines[0]:
-        raise SignalParseError("NO_STOP_LOSS", "no numeric stop loss")
-    if len(stop_lines) > 1 or len(stop_lines[0]) > 1:
-        raise SignalParseError("AMBIGUOUS_STOP_LOSS", "more than one stop-loss value")
+    entry_low, entry_high = min(entry_values), max(entry_values)
+    stop_loss_is_default = False
+    if not stop_lines:
+        if default_stop_loss_pct is None:
+            raise SignalParseError("NO_STOP_LOSS", "no numeric stop loss")
+        stop_loss = _default_stop(side, entry_low, entry_high, default_stop_loss_pct)
+        stop_loss_is_default = True
+    else:
+        # A stop line that cannot be read is never replaced by the default.
+        if not stop_lines[0]:
+            raise SignalParseError("NO_STOP_LOSS", "no numeric stop loss")
+        if len(stop_lines) > 1 or len(stop_lines[0]) > 1:
+            raise SignalParseError("AMBIGUOUS_STOP_LOSS", "more than one stop-loss value")
+        stop_loss = stop_lines[0][0]
 
     if not take_profits:
         raise SignalParseError("NO_TAKE_PROFIT", "no numeric take-profit target")
@@ -163,9 +208,10 @@ def parse_signal(text: str, *, max_length: int = 4000) -> ParsedSignal:
     return ParsedSignal(
         symbol=symbol,
         side=side,
-        entry_low=min(entry_values),
-        entry_high=max(entry_values),
-        stop_loss=stop_lines[0][0],
+        entry_low=entry_low,
+        entry_high=entry_high,
+        stop_loss=stop_loss,
         take_profits=tuple(take_profits),
         leverage=leverage,
+        stop_loss_is_default=stop_loss_is_default,
     )

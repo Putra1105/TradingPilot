@@ -1,0 +1,34 @@
+[Unit]
+Description=TradePilot signal worker
+After=network-online.target postgresql.service redis-server.service
+Wants=network-online.target postgresql.service redis-server.service
+PartOf=tradepilot.target
+
+[Service]
+Type=simple
+User=@APP_USER@
+Group=@APP_USER@
+WorkingDirectory=@APP_DIR@/backend
+# Settings come from backend/.env. The app refuses to start unless paper trading is on and
+# live trading is off, whatever this file says.
+EnvironmentFile=@APP_DIR@/backend/.env
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+ExecStart=@APP_DIR@/backend/.venv/bin/python -m app.workers.signal_worker
+Restart=always
+RestartSec=5
+
+# Hardening: the service can only write the Telegram session folder.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=@APP_DIR@/backend/.secrets
+
+[Install]
+WantedBy=tradepilot.target

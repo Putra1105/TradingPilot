@@ -345,3 +345,19 @@ def test_fixed_margin_sizing_setting(client: TestClient, tenant: Tenant) -> None
     assert saved["position_sizing"] == "FIXED_MARGIN" and D(saved["fixed_margin_usdt"]) == D("25")
     for bad in ({"position_sizing": "ALL_IN"}, {"fixed_margin_usdt": "0"}):
         assert client.put("/api/v1/settings", headers=headers, json=bad).status_code == 422
+
+
+def test_default_stop_loss_setting(client: TestClient, tenant: Tenant) -> None:
+    headers = _headers(tenant)
+    default = client.get("/api/v1/settings", headers=headers).json()
+    assert default["default_stop_loss_enabled"] is False
+    assert D(default["default_stop_loss_pct"]) == D("5")
+    saved = client.put(
+        "/api/v1/settings",
+        headers=headers,
+        json={"default_stop_loss_enabled": True, "default_stop_loss_pct": "3"},
+    ).json()
+    assert saved["default_stop_loss_enabled"] is True
+    assert D(saved["default_stop_loss_pct"]) == D("3")
+    for bad in ({"default_stop_loss_pct": "0"}, {"default_stop_loss_pct": "100"}):
+        assert client.put("/api/v1/settings", headers=headers, json=bad).status_code == 422

@@ -27,6 +27,8 @@ class SettingsOut(_ReadModel):
     enforce_risk_limits: bool
     position_sizing: str
     fixed_margin_usdt: Money
+    default_stop_loss_enabled: bool
+    default_stop_loss_pct: Money
     # Read-only: fixed by the environment and code, never editable from the dashboard.
     paper_trading_enabled: bool
     live_trading_enabled: bool
@@ -50,6 +52,8 @@ class SettingsUpdate(BaseModel):
     enforce_risk_limits: bool | None = None
     position_sizing: Literal["RISK", "FIXED_MARGIN"] | None = None
     fixed_margin_usdt: Money | None = Field(default=None, gt=0, le=Decimal("1000000000"))
+    default_stop_loss_enabled: bool | None = None
+    default_stop_loss_pct: Money | None = Field(default=None, gt=0, lt=100)
 
     @field_validator("allowed_symbols")
     @classmethod
@@ -75,6 +79,7 @@ class PositionOut(_ReadModel):
     remaining_quantity: Money
     leverage: int
     stop_loss: Money
+    stop_loss_is_default: bool = False
     take_profits: list[Money]
     take_profits_hit: int
     status: str

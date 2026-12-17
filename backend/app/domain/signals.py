@@ -15,6 +15,8 @@ class ParsedSignal:
     stop_loss: Decimal
     take_profits: tuple[Decimal, ...]
     leverage: int | None = None
+    # True when the signal had no stop loss and the tenant's default % was used instead.
+    stop_loss_is_default: bool = False
 
     @property
     def entry_price(self) -> Decimal:

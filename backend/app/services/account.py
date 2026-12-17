@@ -25,6 +25,8 @@ EDITABLE_FIELDS = (
     "enforce_risk_limits",
     "position_sizing",
     "fixed_margin_usdt",
+    "default_stop_loss_enabled",
+    "default_stop_loss_pct",
 )
 
 
@@ -36,6 +38,8 @@ class TradingContext:
     balance: Decimal
     available_margin: Decimal | None
     max_signal_age: timedelta
+    # None: signals without a stop loss are rejected.
+    default_stop_loss_pct: Decimal | None = None
 
 
 def get_or_create_settings(
@@ -55,6 +59,8 @@ def get_or_create_settings(
             enforce_risk_limits=True,
             position_sizing=defaults.position_sizing,
             fixed_margin_usdt=defaults.fixed_margin_usdt,
+            default_stop_loss_enabled=defaults.default_stop_loss_enabled,
+            default_stop_loss_pct=defaults.default_stop_loss_pct,
         )
         session.add(row)
         session.flush()
@@ -128,12 +134,14 @@ def load_trading_context(
     paper = defaults.paper_trading_enabled and not defaults.live_trading_enabled
     limits = risk_limits(row, paper=paper)
     max_age = timedelta(seconds=row.max_signal_age_seconds)
+    default_stop = row.default_stop_loss_pct if row.default_stop_loss_enabled else None
     if not limits.enforce:
         return TradingContext(
             limits=limits,
             balance=row.paper_starting_balance,
             available_margin=None,
             max_signal_age=max_age,
+            default_stop_loss_pct=default_stop,
         )
     balance = row.paper_starting_balance + realized_pnl_total(session, tenant_id)
     return TradingContext(
@@ -141,4 +149,5 @@ def load_trading_context(
         balance=balance,
         available_margin=balance - margin_in_use(open_positions(session, tenant_id)),
         max_signal_age=max_age,
+        default_stop_loss_pct=default_stop,
     )

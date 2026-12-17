@@ -81,11 +81,15 @@ def _source_names(db: Session, tenant_id: uuid.UUID) -> dict[uuid.UUID, str]:
 
 
 def _position_out(
-    position: Position, source_id: uuid.UUID | None = None, source_name: str | None = None
+    position: Position,
+    source_id: uuid.UUID | None = None,
+    source_name: str | None = None,
+    stop_loss_is_default: bool = False,
 ) -> PositionOut:
     data = {c: getattr(position, c) for c in PositionOut.model_fields if hasattr(position, c)}
     data["source_id"] = source_id
     data["source_name"] = source_name
+    data["stop_loss_is_default"] = bool(stop_loss_is_default)
     data["liquidation_price"] = liquidation_price(
         Side(position.side), position.entry_price, position.leverage
     )
@@ -190,7 +194,7 @@ def list_positions(
     limit: Limit = 100,
 ) -> list[PositionOut]:
     stmt = (
-        select(Position, Signal.source_id)
+        select(Position, Signal.source_id, Signal.stop_loss_is_default)
         .join(Signal, Signal.id == Position.signal_id)
         .where(Position.tenant_id == tenant_id)
     )
@@ -201,8 +205,8 @@ def list_positions(
     order = Position.closed_at.desc() if position_status == "CLOSED" else Position.opened_at.desc()
     names = _source_names(db, tenant_id)
     return [
-        _position_out(p, sid, names.get(sid))
-        for p, sid in db.execute(stmt.order_by(order).limit(limit))
+        _position_out(p, sid, names.get(sid), default_sl)
+        for p, sid, default_sl in db.execute(stmt.order_by(order).limit(limit))
     ]
 
 
@@ -213,8 +217,12 @@ def get_position(db: DbSession, tenant_id: TenantId, position_id: uuid.UUID) -> 
     )
     if position is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "position not found")
-    source_id = db.scalar(select(Signal.source_id).where(Signal.id == position.signal_id))
-    out = _position_out(position, source_id, _source_names(db, tenant_id).get(source_id))
+    source_id, default_sl = db.execute(
+        select(Signal.source_id, Signal.stop_loss_is_default).where(Signal.id == position.signal_id)
+    ).one()
+    out = _position_out(
+        position, source_id, _source_names(db, tenant_id).get(source_id), default_sl
+    )
     events = db.scalars(
         select(TradeEvent)
         .where(TradeEvent.tenant_id == tenant_id, TradeEvent.entity_id == position.id)

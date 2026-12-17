@@ -93,6 +93,32 @@ import { FieldName, Warning, fieldErrors, riskWarnings } from '../risk-warnings'
           </label>
         }
 
+        <h3 class="sub">Sinyal tanpa stop-loss</h3>
+        <label class="toggle">
+          <input type="checkbox" formControlName="default_stop_loss_enabled" />
+          <span>
+            <strong>Pasang SL default</strong><br />
+            <span class="small muted">
+              Mati: sinyal tanpa SL ditolak. Hidup: SL dipasang otomatis sejauh % di bawah
+              dari entry, dan trade-nya ditandai "SL default" supaya hasilnya bisa dibedakan.
+            </span>
+          </span>
+        </label>
+        @if (values().default_stop_loss_enabled) {
+          <label class="field margin-field">
+            Jarak SL default (% dari entry)
+            <input inputmode="decimal" formControlName="default_stop_loss_pct" [class.invalid]="defaultStopError()" />
+            @if (defaultStopError(); as err) {
+              <span class="field-error">{{ err }}</span>
+            } @else {
+              <span class="hint">
+                Contoh: 5 → LONG entry 2 dapat SL 1.9; SHORT entry 100 dapat SL 105. SL yang
+                ditulis grup selalu dipakai apa adanya.
+              </span>
+            }
+          </label>
+        }
+
         <div class="fields">
           @for (f of fields; track f.name) {
             <label class="field" [class.wide]="f.name === 'allowed_symbols'">
@@ -251,6 +277,8 @@ export class Settings {
     enforce_risk_limits: [true],
     position_sizing: ['RISK' as 'RISK' | 'FIXED_MARGIN'],
     fixed_margin_usdt: ['10'],
+    default_stop_loss_enabled: [false],
+    default_stop_loss_pct: ['5'],
   });
 
   private readonly values = toSignal(
@@ -268,8 +296,19 @@ export class Settings {
       ? ''
       : 'Isi angka di atas 0, desimal pakai titik (contoh 10 atau 12.5).';
   });
+  protected readonly defaultStopError = computed(() => {
+    const v = this.values();
+    if (!v.default_stop_loss_enabled) {
+      return '';
+    }
+    const text = String(v.default_stop_loss_pct ?? '').trim();
+    return /^\d+(\.\d+)?$/.test(text) && Number(text) > 0 && Number(text) < 100
+      ? ''
+      : 'Isi angka di atas 0 dan di bawah 100, desimal pakai titik (contoh 5 atau 2.5).';
+  });
   protected readonly hasErrors = computed(
-    () => Object.keys(this.errors()).length > 0 || !!this.fixedMarginError(),
+    () =>
+      Object.keys(this.errors()).length > 0 || !!this.fixedMarginError() || !!this.defaultStopError(),
   );
   protected readonly warnings = computed(() =>
     this.values().enforce_risk_limits ? riskWarnings(this.values()) : [],
@@ -312,6 +351,8 @@ export class Settings {
     enforce_risk_limits: 'Batasan risiko',
     position_sizing: 'Ukuran posisi',
     fixed_margin_usdt: 'Margin per trade',
+    default_stop_loss_enabled: 'SL default',
+    default_stop_loss_pct: 'Jarak SL default %',
   };
 
   constructor() {
@@ -372,6 +413,10 @@ export class Settings {
       ...(v.position_sizing === 'FIXED_MARGIN'
         ? { fixed_margin_usdt: String(v.fixed_margin_usdt).trim() }
         : {}),
+      default_stop_loss_enabled: v.default_stop_loss_enabled,
+      ...(v.default_stop_loss_enabled
+        ? { default_stop_loss_pct: String(v.default_stop_loss_pct).trim() }
+        : {}),
     };
     this.saving.set(true);
     this.api.updateSettings(changes).subscribe({
@@ -425,13 +470,13 @@ export class Settings {
       return {
         field,
         label: this.labels[field] ?? field,
-        from: this.describe(from),
-        to: this.describe(to),
+        from: this.describe(field, from),
+        to: this.describe(field, to),
       };
     });
   }
 
-  private describe(value: unknown): string {
+  private describe(field: string, value: unknown): string {
     if (Array.isArray(value)) {
       return value.join(', ') || 'semua';
     }
@@ -442,7 +487,10 @@ export class Settings {
       return 'risiko %';
     }
     if (typeof value === 'boolean') {
-      return value ? 'aktif' : 'mati (mode evaluasi)';
+      if (field === 'enforce_risk_limits') {
+        return value ? 'aktif' : 'mati (mode evaluasi)';
+      }
+      return value ? 'hidup' : 'mati';
     }
     return String(value);
   }
@@ -460,6 +508,8 @@ export class Settings {
       enforce_risk_limits: s.enforce_risk_limits,
       position_sizing: s.position_sizing,
       fixed_margin_usdt: trimZeros(s.fixed_margin_usdt),
+      default_stop_loss_enabled: s.default_stop_loss_enabled,
+      default_stop_loss_pct: trimZeros(s.default_stop_loss_pct),
     });
   }
 

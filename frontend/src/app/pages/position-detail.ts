@@ -22,7 +22,7 @@ import { PositionDetail, TradeEvent } from '../models';
               </li>
             }
           </ol>
-          <p class="muted small">SL {{ price(d.stop_loss) }} · ukuran awal {{ price(d.quantity) }}</p>
+          <p class="muted small">SL {{ price(d.stop_loss) }}{{ d.stop_loss_is_default ? ' (SL default — sinyal tanpa SL)' : '' }} · ukuran awal {{ price(d.quantity) }}</p>
         </div>
         <div>
           <h3>Jejak audit</h3>

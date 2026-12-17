@@ -76,7 +76,7 @@ export function duration(from: string, to: string | null): string {
 export function errorText(error: unknown): string {
   if (error instanceof HttpErrorResponse) {
     if (error.status === 0) {
-      return 'API tidak bisa dihubungi. Pastikan Docker dan service api berjalan.';
+      return 'API tidak bisa dihubungi. Cek di server: sudo tradepilot status';
     }
     if (error.status === 404 && String(error.error?.detail).includes('tenant')) {
       return 'Tenant ID tidak ditemukan.';

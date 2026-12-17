@@ -51,7 +51,7 @@ import { PositionDetailView } from './position-detail';
                   </td>
                   <td class="num">{{ price(p.entry_price) }}</td>
                   <td class="num">{{ price(p.last_mark_price) }}</td>
-                  <td class="num">{{ price(p.stop_loss) }}</td>
+                  <td class="num">{{ price(p.stop_loss) }}@if (p.stop_loss_is_default) { <span class="badge" title="Sinyal tidak memberi SL; dipasang dari pengaturan SL default">SL default</span> }</td>
                   <td class="num muted">{{ price(p.liquidation_price) }}</td>
                   <td>
                     <span class="progress" [title]="p.take_profits_hit + ' dari ' + p.take_profits.length + ' target kena'">

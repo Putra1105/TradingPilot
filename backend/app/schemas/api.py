@@ -25,6 +25,7 @@ class SignalOut(_ReadModel):
     entry_low: Money | None
     entry_high: Money | None
     stop_loss: Money | None
+    stop_loss_is_default: bool = False
     take_profits: list[Money] | None
     leverage: int | None
     received_at: datetime

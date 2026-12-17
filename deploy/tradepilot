@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# TradePilot admin command, installed to /usr/local/bin/tradepilot by deploy/install.sh.
+set -euo pipefail
+
+APP_DIR=@APP_DIR@
+APP_USER=@APP_USER@
+BACKEND="$APP_DIR/backend"
+CORE=(tradepilot-api tradepilot-worker tradepilot-monitor)
+ALL=("${CORE[@]}" tradepilot-telegram)
+HTPASSWD=/etc/nginx/tradepilot.htpasswd
+
+usage() {
+    cat <<'EOF'
+Usage: sudo tradepilot <command>
+
+  status            state of every service
+  logs [name]       follow logs (name: api, worker, monitor, telegram; default all)
+  restart           restart every service
+  stop | start      stop or start every service
+  config            edit backend/.env, then restart
+  update            git pull and re-run the installer (keeps data and settings)
+  telegram-login    log in to your Telegram account, then start the listener
+  telegram-chats    list your Telegram chats with their ids
+  add-source <tenant-id> <chat-id> "Name"   trust a signal group
+  tenant-id         print the tenant id used by the dashboard
+  web-password      set a new dashboard password (public domain mode)
+EOF
+}
+
+[[ $EUID -eq 0 ]] || { echo "run with sudo: sudo tradepilot $*" >&2; exit 1; }
+
+cli() { (cd "$BACKEND" && runuser -u "$APP_USER" -- .venv/bin/python -m app.cli "$@"); }
+listener_enabled() { systemctl is-enabled --quiet tradepilot-telegram 2>/dev/null; }
+
+restart_all() {
+    systemctl restart "${CORE[@]}"
+    if listener_enabled; then
+        systemctl restart tradepilot-telegram
+    fi
+}
+
+cmd="${1:-help}"
+shift || true
+case "$cmd" in
+    status)
+        systemctl --no-pager --lines=0 status "${ALL[@]}" || true
+        ;;
+    logs)
+        if [[ -n ${1:-} ]]; then
+            exec journalctl -f -n 100 -u "tradepilot-$1"
+        fi
+        exec journalctl -f -n 100 -u 'tradepilot-*'
+        ;;
+    restart | start)
+        restart_all
+        ;;
+    stop)
+        systemctl stop "${ALL[@]}"
+        ;;
+    config)
+        "${EDITOR:-nano}" "$BACKEND/.env"
+        restart_all
+        echo "Restarted with the new settings."
+        ;;
+    update)
+        git -C "$APP_DIR" pull --ff-only
+        exec "$APP_DIR/deploy/install.sh"
+        ;;
+    telegram-login)
+        # The session file can only be used by one process at a time.
+        systemctl stop tradepilot-telegram 2>/dev/null || true
+        cli telegram-login
+        systemctl enable --now tradepilot-telegram
+        echo "Telegram listener started. Watch it with: sudo tradepilot logs telegram"
+        ;;
+    telegram-chats)
+        was_running=0
+        if systemctl is-active --quiet tradepilot-telegram; then
+            was_running=1
+            systemctl stop tradepilot-telegram
+        fi
+        cli telegram-chats || true
+        if ((was_running)); then
+            systemctl start tradepilot-telegram
+        fi
+        ;;
+    tenant-id)
+        sed -n 's/^TELEGRAM_TENANT_ID=//p' "$BACKEND/.env"
+        ;;
+    web-password)
+        DOMAIN=""
+        # shellcheck source=/dev/null
+        [[ -f /etc/tradepilot/deploy.conf ]] && source /etc/tradepilot/deploy.conf
+        if [[ -z $DOMAIN ]]; then
+            echo "The dashboard is not public (SSH tunnel mode): no password is used." >&2
+            exit 1
+        fi
+        password=$(openssl rand -base64 18 | tr -d '/+=')
+        printf 'admin:%s\n' "$(openssl passwd -apr1 "$password")" >"$HTPASSWD"
+        chown root:www-data "$HTPASSWD"
+        chmod 640 "$HTPASSWD"
+        systemctl reload nginx
+        echo "Dashboard user: admin   new password: $password"
+        ;;
+    add-source | add-tenant)
+        cli "$cmd" "$@"
+        ;;
+    help | -h | --help)
+        usage
+        ;;
+    *)
+        usage >&2
+        exit 1
+        ;;
+esac

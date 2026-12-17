@@ -42,6 +42,7 @@ class IngestionConfig:
     duplicate_window: timedelta
     max_signal_length: int
     max_signal_age: timedelta
+    default_stop_loss_pct: Decimal | None = None
 
 
 def _find_source(session: Session, message: IncomingSignalMessage) -> SignalSource | None:
@@ -136,7 +137,11 @@ def ingest_message(
         )
 
     try:
-        parsed = parse_signal(message.text, max_length=config.max_signal_length)
+        parsed = parse_signal(
+            message.text,
+            max_length=config.max_signal_length,
+            default_stop_loss_pct=config.default_stop_loss_pct,
+        )
     except SignalParseError as exc:
         return _reject(session, signal, exc.code, exc.detail)
 
@@ -145,6 +150,7 @@ def ingest_message(
     signal.entry_low = parsed.entry_low
     signal.entry_high = parsed.entry_high
     signal.stop_loss = parsed.stop_loss
+    signal.stop_loss_is_default = parsed.stop_loss_is_default
     signal.take_profits = [str(tp) for tp in parsed.take_profits]
     signal.leverage = parsed.leverage
 

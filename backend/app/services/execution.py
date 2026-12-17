@@ -62,6 +62,7 @@ def _parsed_from_signal(signal: Signal) -> ParsedSignal:
         stop_loss=signal.stop_loss,
         take_profits=tuple(Decimal(tp) for tp in signal.take_profits),
         leverage=signal.leverage,
+        stop_loss_is_default=bool(signal.stop_loss_is_default),
     )
 
 
@@ -162,6 +163,7 @@ def _create_pending_order(
             else str(context.available_margin),
             "risk_limits_enforced": context.limits.enforce,
             "sizing": context.limits.sizing_mode,
+            "stop_loss_is_default": bool(signal.stop_loss_is_default),
         },
     )
     session.add(order)

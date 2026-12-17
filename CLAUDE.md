@@ -21,7 +21,7 @@ Initial execution mode:
 - Alembic
 - Redis
 - Angular
-- Docker
+- Linux VPS deployment: systemd + nginx (no Docker)
 
 ## Architecture Rules
 

@@ -24,8 +24,7 @@ backend/
   alembic/       migrations
   tests/
 frontend/        Angular dashboard, served by nginx (proxies /api to the backend)
-docker-compose.yml   postgres 16, redis, migrate, api, worker, position-monitor, dashboard,
-                     telegram-listener (opt-in)
+deploy/          install.sh (Linux VPS installer), systemd units, nginx sites, admin command
 ```
 
 ## Signal flow
@@ -70,6 +69,12 @@ still rejected and count against the group on the Performa Grup page.
   leverage. If the stop would then lose more than the risk % (shown as "Rugi maksimum per
   trade"), the position is shrunk to that cap. It is never rejected for this reason.
 
+**Signals without a stop loss** (Pengaturan → Sinyal tanpa stop-loss). By default they are
+rejected (`NO_STOP_LOSS`). With "Pasang SL default" on, the stop is placed the chosen % from
+the entry: below it for LONG, above it for SHORT. Such signals and positions show an
+"SL default" badge, so their results can be told apart. A stop the group wrote is always
+used as written.
+
 Accepted signal format:
 
 ```
@@ -81,28 +86,64 @@ TP2: 67000
 Leverage: 10x
 ```
 
-## Run locally (Docker)
+Also accepted: an entry such as `Add more around $2` or `Entry around 2`, and targets listed
+one per line under a bare `Target` heading.
 
-```powershell
-Copy-Item .env.example .env
+## Run on a Linux VPS (no Docker)
+
+Supported: Ubuntu 22.04 / 24.04 or newer, Debian 12 / 13, amd64 or arm64, with at least
+1 GB RAM plus swap (2 GB total is needed to build the dashboard). Everything runs as
+normal Linux services: PostgreSQL, Redis and nginx from apt, the app as systemd services
+under its own `tradepilot` user.
+
+```bash
+sudo git clone https://github.com/Putra1105/TradingPilot.git /opt/tradepilot
+sudo /opt/tradepilot/deploy/install.sh
 ```
 
-```powershell
-docker compose up --build
+The installer is safe to run again. It keeps `.env`, the database, the Telegram login and the
+dashboard password. It prints your **tenant id**: paste it in the dashboard once.
+
+**Opening the dashboard.** The app has no login of its own, so by default the dashboard only
+listens on the server itself. From your computer, open an SSH tunnel and browse
+http://localhost:8080:
+
+```bash
+ssh -L 8080:127.0.0.1:8080 <user>@<vps-ip>
 ```
 
-Create a tenant and trust a chat:
+To open it on a domain instead, point the domain's DNS A record at the VPS, then run the
+installer with the domain. It adds HTTPS (Let's Encrypt, using your email for expiry notices)
+and a username/password prompt in nginx (user `admin`, the password is printed once):
 
-```powershell
-docker compose run --rm api python -m app.cli add-tenant "Personal"
+```bash
+sudo /opt/tradepilot/deploy/install.sh --domain trade.example.com --email you@example.com
 ```
 
-```powershell
-docker compose run --rm api python -m app.cli add-source <tenant-id> <telegram-chat-id> "Group name"
-```
+`--private` switches back to tunnel-only mode.
 
-**Dashboard: http://localhost:8080.** Enter your tenant id once. It is stored in that
-browser.
+**Admin command** (installed as `/usr/local/bin/tradepilot`, run with `sudo`):
+
+| Command | Does |
+|---|---|
+| `tradepilot status` | State of every service |
+| `tradepilot logs [api\|worker\|monitor\|telegram]` | Follow the logs |
+| `tradepilot restart` / `stop` / `start` | Control every service |
+| `tradepilot config` | Edit `backend/.env`, then restart |
+| `tradepilot update` | `git pull` and re-run the installer |
+| `tradepilot telegram-login` | Log in to Telegram, then start the listener |
+| `tradepilot telegram-chats` | List your chats with their ids |
+| `tradepilot add-source <tenant-id> <chat-id> "Name"` | Trust a signal group |
+| `tradepilot tenant-id` | Print the tenant id |
+| `tradepilot web-password` | New dashboard password (domain mode) |
+
+Services: `tradepilot-api` (uvicorn on 127.0.0.1:8000), `tradepilot-worker`,
+`tradepilot-monitor`, `tradepilot-telegram`, grouped by `tradepilot.target`. They restart on
+failure and start at boot. Files: code and `.venv` in `/opt/tradepilot`, settings in
+`/opt/tradepilot/backend/.env` (readable only by root and the service), Telegram session in
+`/opt/tradepilot/backend/.secrets/`. Templates are in [deploy/](deploy).
+
+**Dashboard pages**
 
 | Page | Shows |
 |---|---|
@@ -113,9 +154,14 @@ browser.
 | Sinyal | Every signal, including rejected ones with the reason |
 | Pengaturan | Risk limits and trusted Telegram groups, including groups the listener has seen |
 
-API: http://localhost:8000/docs. Send the tenant as the `X-Tenant-ID` header. Neither the
-dashboard nor the API has a login yet. Both are bound to 127.0.0.1 and must not be exposed
-publicly.
+API docs: through the tunnel, `ssh -L 8000:127.0.0.1:8000 ...` then http://localhost:8000/docs.
+Send the tenant as the `X-Tenant-ID` header.
+
+**Backups.** All trading data is in PostgreSQL:
+
+```bash
+sudo -u postgres pg_dump tradepilot | gzip > tradepilot-$(date +%F).sql.gz
+```
 
 ## Telegram listener (your own account)
 
@@ -124,55 +170,49 @@ have joined, including ones that don't allow bots. It is read-only: it never sen
 joins chats or changes your account. Edited and deleted messages are only logged, and
 messages posted while it was offline are not replayed.
 
-1. Create an API id and hash at https://my.telegram.org > *API development tools*, then
-   set `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` in `.env`.
+1. Create an API id and hash at https://my.telegram.org > *API development tools*. Put them
+   in `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` with `sudo tradepilot config`.
 2. Log in once. Telethon asks for your phone number, the login code and your 2FA password
-   in the terminal. Type them yourself.
+   in the terminal. Type them yourself. The listener starts afterwards.
 
-   ```powershell
-   docker compose run --rm telegram-listener python -m app.cli telegram-login
+   ```bash
+   sudo tradepilot telegram-login
    ```
 
-3. List your chats to find the signal group's id (channels and supergroups start with `-100`):
-
-   ```powershell
-   docker compose run --rm telegram-listener python -m app.cli telegram-chats
-   ```
-
-4. Trust the group with `add-source` (see above), and set `TELEGRAM_TENANT_ID` to your tenant id.
-5. Start everything, including the listener:
-
-   ```powershell
-   docker compose --profile telegram up --build
-   ```
+3. Find the signal group's id (channels and supergroups start with `-100`) and trust it,
+   with `tradepilot telegram-chats` + `tradepilot add-source`, or in the dashboard:
+   Pengaturan lists the groups the listener has seen, with a button to trust each one.
 
 New trusted chats are picked up within `TELEGRAM_SOURCE_REFRESH_SECONDS`; no restart needed.
 
-If a message doesn't arrive, set `LISTENER_LOG_LEVEL=DEBUG` and restart the listener. Every
-ignored message is then logged with its chat id, for example
-`ignored message 55192 from untrusted chat -5464854425`. This is also a quick way to find a
-group's id: post in it and read the log.
+If a message doesn't arrive, set `LISTENER_LOG_LEVEL=DEBUG` (`sudo tradepilot config`) and
+watch `sudo tradepilot logs telegram`. Every ignored message is then logged with its chat id,
+for example `ignored message 55192 from untrusted chat -5464854425`.
 
 To test without waiting for a real signal, trust your own *Saved Messages* chat (its id is
 your user id, shown by `telegram-login`) and post a signal there.
 
 **The session file `backend/.secrets/telegram.session` is a full login to your account.**
-It is git-ignored. Never commit or share it. To revoke it, end the session in Telegram:
-*Settings > Devices*. Using your account through the API is allowed by Telegram, but heavy
-automated use can get accounts limited; a second account that joins the same groups is the
-safer choice.
+It is git-ignored and only the service user can read it. Never share it. To revoke it, end
+the session in Telegram: *Settings > Devices*. Using your account through the API is allowed
+by Telegram, but heavy automated use can get accounts limited; a second account that joins
+the same groups is the safer choice.
 
-## Develop without Docker
+## Develop
+
+Tests need only Python 3.12 (they use in-memory SQLite), on Windows or Linux:
 
 ```powershell
-cd backend; python -m venv .venv; .venv\Scripts\pip install -e ".[dev]"
+cd backend; py -3.12 -m venv .venv; .venv\Scripts\pip install -e ".[dev]"
 ```
 
 ```powershell
-cd backend; .venv\Scripts\python -m pytest
+cd backend; .venv\Scripts\python -m pytest; .venv\Scripts\ruff check app tests alembic
 ```
 
-Tests use in-memory SQLite. PostgreSQL 16 is the production database.
+To run the whole app on a Windows PC, install Ubuntu in WSL (`wsl --install -d Ubuntu-24.04`),
+copy the code to `/opt/tradepilot` inside Ubuntu and run the same `deploy/install.sh`. The
+dashboard is then at http://localhost:8080 on Windows too.
 
 ## Known gaps
 
@@ -182,4 +222,5 @@ Tests use in-memory SQLite. PostgreSQL 16 is the production database.
   is missed. Liquidation is only estimated (risk check `STOP_BEYOND_LIQUIDATION`).
 - Positions cannot be closed manually from the dashboard.
 - Orders filled before migration 0002 have no position record.
-- Tenant resolution comes from a header, with no authentication.
+- Tenant resolution comes from a header, with no authentication of its own. On a VPS the
+  dashboard is reachable only through an SSH tunnel, or behind nginx basic auth + HTTPS.

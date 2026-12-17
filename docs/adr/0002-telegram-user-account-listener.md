@@ -34,7 +34,8 @@ client can read every chat the user has joined.
 ## Consequences
 
 - The session file is a credential with full access to the account. It is git-ignored,
-  docker-ignored, mounted from `backend/.secrets`, and set to mode 600 where the OS supports it.
+  kept in `backend/.secrets` (mode 700, owned by the service user; see ADR 0005), and set to
+  mode 600 where the OS supports it.
 - Telegram may limit accounts that look abusive. Read-only use carries little risk, and a
   dedicated second account is recommended.
 - The Telethon event wiring is thin and not unit-tested against Telegram. The forwarding

@@ -43,6 +43,7 @@ def ingestion_config(settings: Settings, context: TradingContext) -> IngestionCo
         duplicate_window=timedelta(seconds=settings.duplicate_signal_window_seconds),
         max_signal_length=settings.max_signal_length,
         max_signal_age=context.max_signal_age,
+        default_stop_loss_pct=context.default_stop_loss_pct,
     )
 
 
