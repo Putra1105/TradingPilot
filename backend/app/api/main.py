@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 
-from app.api.routes import dashboard, health, signals
+from app.api.routes import connections, dashboard, health, signals
 from app.core.config import get_settings
 
 
@@ -10,6 +10,7 @@ def create_app() -> FastAPI:
     app.include_router(health.router)
     app.include_router(signals.router)
     app.include_router(dashboard.router)
+    app.include_router(connections.router)
     return app
 
 

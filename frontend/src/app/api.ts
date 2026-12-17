@@ -3,6 +3,8 @@ import { inject, Injectable } from '@angular/core';
 import { Observable } from 'rxjs';
 
 import {
+  BinanceAccount,
+  BinanceStatus,
   CandidateChat,
   Position,
   PositionDetail,
@@ -12,9 +14,12 @@ import {
   Source,
   SourcePerformance,
   Summary,
+  TelegramStatus,
   TradeEvent,
   TradingSettings,
 } from './models';
+
+const CONN = '/api/v1/connections';
 
 @Injectable({ providedIn: 'root' })
 export class Api {
@@ -78,5 +83,49 @@ export class Api {
 
   candidates(): Observable<CandidateChat[]> {
     return this.http.get<CandidateChat[]>('/api/v1/sources/candidates');
+  }
+
+  binance(): Observable<BinanceStatus> {
+    return this.http.get<BinanceStatus>(`${CONN}/binance`);
+  }
+
+  saveBinance(apiKey: string, apiSecret: string): Observable<BinanceStatus> {
+    return this.http.put<BinanceStatus>(`${CONN}/binance`, { api_key: apiKey, api_secret: apiSecret });
+  }
+
+  removeBinance(): Observable<void> {
+    return this.http.delete<void>(`${CONN}/binance`);
+  }
+
+  binanceAccount(): Observable<BinanceAccount> {
+    return this.http.get<BinanceAccount>(`${CONN}/binance/account`);
+  }
+
+  telegram(): Observable<TelegramStatus> {
+    return this.http.get<TelegramStatus>(`${CONN}/telegram`);
+  }
+
+  saveTelegramCredentials(apiId: number, apiHash: string): Observable<TelegramStatus> {
+    return this.http.put<TelegramStatus>(`${CONN}/telegram/credentials`, { api_id: apiId, api_hash: apiHash });
+  }
+
+  telegramStart(phone: string): Observable<TelegramStatus> {
+    return this.http.post<TelegramStatus>(`${CONN}/telegram/login/start`, { phone });
+  }
+
+  telegramCode(code: string): Observable<TelegramStatus> {
+    return this.http.post<TelegramStatus>(`${CONN}/telegram/login/code`, { code });
+  }
+
+  telegramPassword(password: string): Observable<TelegramStatus> {
+    return this.http.post<TelegramStatus>(`${CONN}/telegram/login/password`, { password });
+  }
+
+  telegramCancel(): Observable<TelegramStatus> {
+    return this.http.post<TelegramStatus>(`${CONN}/telegram/login/cancel`, {});
+  }
+
+  telegramLogout(): Observable<TelegramStatus> {
+    return this.http.post<TelegramStatus>(`${CONN}/telegram/logout`, {});
   }
 }

@@ -11,3 +11,8 @@ SEEN_CHATS_TTL_SECONDS = 7 * 24 * 3600
 
 def seen_chats_key(tenant_id: uuid.UUID) -> str:
     return f"tradepilot:seen_chats:{tenant_id}"
+
+
+# JSON {"state", "detail", "source", "user", "at"} written by the Telegram listener:
+# waiting_login, connecting, listening, session_invalid or error.
+LISTENER_STATE_KEY = "tradepilot:telegram:listener_state"

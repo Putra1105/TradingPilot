@@ -32,5 +32,10 @@ export const routes: Routes = [
     title: 'Pengaturan · TradePilot',
     loadComponent: () => import('./pages/settings').then((m) => m.Settings),
   },
+  {
+    path: 'koneksi',
+    title: 'Koneksi · TradePilot',
+    loadComponent: () => import('./pages/connections').then((m) => m.Connections),
+  },
   { path: '**', redirectTo: 'ringkasan' },
 ];

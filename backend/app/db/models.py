@@ -203,3 +203,53 @@ class Position(TimestampMixin, Base):
     last_mark_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ExchangeCredential(TimestampMixin, Base):
+    """A tenant's exchange API key, encrypted at rest (app.core.secrets).
+
+    Used read-only (balances, positions, key permissions). Nothing in TradePilot places
+    orders with it: live trading stays off in the environment and the code.
+    """
+
+    __tablename__ = "exchange_credentials"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "exchange", name="uq_exchange_credentials_tenant_exchange"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), index=True
+    )
+    exchange: Mapped[str] = mapped_column(String(32))
+    api_key_encrypted: Mapped[str] = mapped_column(Text)
+    api_secret_encrypted: Mapped[str] = mapped_column(Text)
+    # Start and end of the API key, safe to show. The secret is never shown again.
+    api_key_hint: Mapped[str] = mapped_column(String(32))
+    # Key restrictions reported by the exchange when the key was checked.
+    permissions: Mapped[dict[str, Any] | None] = mapped_column(JsonType)
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class TelegramAccount(TimestampMixin, Base):
+    """The Telegram account the listener reads signals with, set up from the dashboard.
+
+    api_hash and the login session are encrypted. The session is a full login to the
+    account. session_version goes up on every login or logout so the listener reconnects.
+    """
+
+    __tablename__ = "telegram_accounts"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), unique=True
+    )
+    api_id: Mapped[int] = mapped_column(Integer)
+    api_hash_encrypted: Mapped[str] = mapped_column(Text)
+    session_encrypted: Mapped[str | None] = mapped_column(Text)
+    session_version: Mapped[int] = mapped_column(Integer, default=0)
+    user_id: Mapped[str | None] = mapped_column(String(32))
+    display_name: Mapped[str | None] = mapped_column(String(200))
+    username: Mapped[str | None] = mapped_column(String(64))
+    phone_hint: Mapped[str | None] = mapped_column(String(32))
+    logged_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

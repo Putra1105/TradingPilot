@@ -22,6 +22,7 @@ export class App {
     { path: '/performa', label: 'Performa Grup', icon: '★' },
     { path: '/sinyal', label: 'Sinyal', icon: '✉' },
     { path: '/pengaturan', label: 'Pengaturan', icon: '⚙' },
+    { path: '/koneksi', label: 'Koneksi', icon: '⇄' },
   ];
 
   protected saveTenant(): void {

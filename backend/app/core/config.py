@@ -52,6 +52,13 @@ class Settings(BaseSettings):
     # The tenant that this Telegram account feeds signals into.
     telegram_tenant_id: uuid.UUID | None = None
     telegram_source_refresh_seconds: int = Field(default=60, ge=5)
+    # How long a web login (code sent, waiting for the code or 2FA password) stays valid.
+    telegram_login_ttl_seconds: int = Field(default=600, ge=60, le=3600)
+
+    # Encrypts credentials entered on the dashboard. Leave empty to use a key file that is
+    # created on first use (keep it with the Telegram session; both are secrets).
+    secrets_key: SecretStr | None = None
+    secrets_key_file: str = ".secrets/secrets.key"
 
     @model_validator(mode="after")
     def _enforce_safety(self) -> "Settings":

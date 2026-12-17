@@ -10,7 +10,7 @@
 #
 # What it sets up: PostgreSQL, Redis, nginx (from apt), Python 3.12+ in backend/.venv,
 # Node.js 24 in .tools/ (only to build the dashboard), the database schema, one tenant, and
-# systemd services: tradepilot-api, -worker, -monitor and (after Telegram login) -telegram.
+# systemd services: tradepilot-api, -worker, -monitor and -telegram (waits for a login).
 set -euo pipefail
 
 APP_USER=tradepilot
@@ -143,6 +143,15 @@ fi
 chown root:"$APP_USER" "$ENV_FILE"
 chmod 640 "$ENV_FILE"
 install -d -o "$APP_USER" -g "$APP_USER" -m 700 "$BACKEND/.secrets"
+# Encrypts the API keys and Telegram login entered on the dashboard. Kept across updates:
+# a new key would make the stored credentials unreadable.
+if [[ ! -f $BACKEND/.secrets/secrets.key ]]; then
+    as_app "$BACKEND/.venv/bin/python" -c \
+        'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())' \
+        >"$BACKEND/.secrets/secrets.key"
+    chown "$APP_USER:$APP_USER" "$BACKEND/.secrets/secrets.key"
+    chmod 600 "$BACKEND/.secrets/secrets.key"
+fi
 
 log "Applying database migrations"
 (cd "$BACKEND" && as_app .venv/bin/alembic upgrade head)
@@ -189,13 +198,11 @@ for unit in "$APP_DIR"/deploy/systemd/*; do
         >"/etc/systemd/system/$(basename "$unit")"
 done
 systemctl daemon-reload
-systemctl enable tradepilot.target tradepilot-api tradepilot-worker tradepilot-monitor
-systemctl restart tradepilot-api tradepilot-worker tradepilot-monitor
+# The listener waits until Telegram is logged in (dashboard > Koneksi) and then connects.
+systemctl enable tradepilot.target tradepilot-api tradepilot-worker tradepilot-monitor \
+    tradepilot-telegram
+systemctl restart tradepilot-api tradepilot-worker tradepilot-monitor tradepilot-telegram
 session_file="$BACKEND/$(env_get TELEGRAM_SESSION_NAME).session"
-if [[ -f $session_file ]]; then
-    systemctl enable tradepilot-telegram
-    systemctl restart tradepilot-telegram
-fi
 
 # --- admin command ----------------------------------------------------------------------
 sed -e "s|@APP_DIR@|$APP_DIR|g" -e "s|@APP_USER@|$APP_USER|g" \
@@ -264,9 +271,9 @@ fi
 if [[ ! -f $session_file ]]; then
     cat <<EOF
 
-Next, connect Telegram:
-  1. tradepilot config          put TELEGRAM_API_ID and TELEGRAM_API_HASH in the file
-  2. tradepilot telegram-login  log in with your phone number and code
+Next, connect Telegram: open the dashboard, page "Koneksi", and enter your API ID,
+API Hash, phone number and login code there. (In a terminal instead: tradepilot config,
+then tradepilot telegram-login.)
 EOF
 fi
 echo

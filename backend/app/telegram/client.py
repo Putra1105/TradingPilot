@@ -3,11 +3,18 @@
 import contextlib
 import os
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
 from telethon import TelegramClient
+from telethon.sessions import StringSession
 
 from app.core.config import Settings
+from app.core.secrets import SecretBox
+from app.db.models import TelegramAccount
 
 
 class TelegramNotConfigured(SystemExit):
@@ -41,13 +48,67 @@ def make_client(settings: Settings) -> TelegramClient:
     return TelegramClient(settings.telegram_session_name, api_id, api_hash)
 
 
+@dataclass(frozen=True)
+class ListenerLogin:
+    """What the listener logs in with: the dashboard login (stored encrypted in the database)
+    or, as a fallback, TELEGRAM_API_ID/HASH from .env with the session file made by
+    `tradepilot telegram-login`."""
+
+    source: Literal["web", "file"]
+    api_id: int
+    api_hash: str
+    session: str | None = None
+    version: int = 0
+
+    @property
+    def fingerprint(self) -> tuple[str, int]:
+        return (self.source, self.version)
+
+
+def resolve_login(
+    settings: Settings,
+    session_factory: sessionmaker[Session],
+    box: SecretBox,
+    tenant_id: uuid.UUID,
+) -> ListenerLogin | None:
+    """Raises app.core.secrets.SecretsUnavailable when the stored login cannot be decrypted."""
+    with session_factory() as db:
+        account = db.scalar(select(TelegramAccount).where(TelegramAccount.tenant_id == tenant_id))
+    if account is not None and account.session_encrypted is not None:
+        return ListenerLogin(
+            source="web",
+            api_id=account.api_id,
+            api_hash=box.decrypt(account.api_hash_encrypted),
+            session=box.decrypt(account.session_encrypted),
+            version=account.session_version,
+        )
+    if (
+        settings.telegram_api_id is not None
+        and settings.telegram_api_hash is not None
+        and session_file(settings).exists()
+    ):
+        return ListenerLogin(
+            source="file",
+            api_id=settings.telegram_api_id,
+            api_hash=settings.telegram_api_hash.get_secret_value(),
+        )
+    return None
+
+
+def make_listener_client(settings: Settings, login: ListenerLogin) -> TelegramClient:
+    if login.session is not None:
+        return TelegramClient(StringSession(login.session), login.api_id, login.api_hash)
+    return TelegramClient(settings.telegram_session_name, login.api_id, login.api_hash)
+
+
 async def connect_authorized(settings: Settings) -> TelegramClient:
     client = make_client(settings)
     await client.connect()
     if not await client.is_user_authorized():
         await client.disconnect()
         raise TelegramNotConfigured(
-            "Telegram is not logged in. Run `python -m app.cli telegram-login` first."
+            "Telegram is not logged in. Log in on the dashboard (Koneksi) or run "
+            "`python -m app.cli telegram-login`."
         )
     return client
 

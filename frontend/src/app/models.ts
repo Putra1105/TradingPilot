@@ -188,3 +188,69 @@ export interface CandidateChat {
   title: string | null;
   last_seen: string;
 }
+
+export interface BinanceStatus {
+  connected: boolean;
+  api_key_hint: string | null;
+  permissions: {
+    reading: boolean;
+    futures: boolean;
+    spot_trading: boolean;
+    withdrawals: boolean;
+    ip_restricted: boolean;
+  } | null;
+  verified_at: string | null;
+  warnings: string[];
+  live_trading_enabled: boolean;
+}
+
+export interface BinanceAccount {
+  wallet_balance: Decimal;
+  unrealized_pnl: Decimal;
+  margin_balance: Decimal;
+  available_balance: Decimal;
+  assets: {
+    asset: string;
+    wallet_balance: Decimal;
+    unrealized_pnl: Decimal;
+    margin_balance: Decimal;
+    available_balance: Decimal;
+  }[];
+  positions: {
+    symbol: string;
+    side: string;
+    quantity: Decimal;
+    entry_price: Decimal;
+    mark_price: Decimal;
+    unrealized_pnl: Decimal;
+    leverage: number;
+    liquidation_price: Decimal;
+    margin_type: string;
+  }[];
+  fetched_at: string;
+}
+
+export type ListenerState = 'waiting_login' | 'connecting' | 'listening' | 'session_invalid' | 'error';
+
+export interface TelegramStatus {
+  available: boolean;
+  configured: boolean;
+  api_id: number | null;
+  logged_in: boolean;
+  display_name: string | null;
+  username: string | null;
+  user_id: string | null;
+  phone_hint: string | null;
+  logged_in_at: string | null;
+  pending_step: 'code' | 'password' | null;
+  pending_phone_hint: string | null;
+  pending_code_type: string | null;
+  listener: {
+    online: boolean;
+    last_seen: string | null;
+    state: ListenerState | null;
+    detail: string | null;
+    source: 'web' | 'file' | null;
+    user: string | null;
+  };
+}

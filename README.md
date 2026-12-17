@@ -131,7 +131,7 @@ sudo /opt/tradepilot/deploy/install.sh --domain trade.example.com --email you@ex
 | `tradepilot restart` / `stop` / `start` | Control every service |
 | `tradepilot config` | Edit `backend/.env`, then restart |
 | `tradepilot update` | `git pull` and re-run the installer |
-| `tradepilot telegram-login` | Log in to Telegram, then start the listener |
+| `tradepilot telegram-login` | Log in to Telegram in the terminal (the dashboard can do it too) |
 | `tradepilot telegram-chats` | List your chats with their ids |
 | `tradepilot add-source <chat-id> "Name"` | Trust a signal group (uses the tenant in `.env`) |
 | `tradepilot tenant-id` | Print the tenant id |
@@ -170,18 +170,24 @@ have joined, including ones that don't allow bots. It is read-only: it never sen
 joins chats or changes your account. Edited and deleted messages are only logged, and
 messages posted while it was offline are not replayed.
 
-1. Create an API id and hash at https://my.telegram.org > *API development tools*. Put them
-   in `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` with `sudo tradepilot config`.
-2. Log in once. Telethon asks for your phone number, the login code and your 2FA password
-   in the terminal. Type them yourself. The listener starts afterwards.
+Everything is done in the dashboard, page **Koneksi**:
 
-   ```bash
-   sudo tradepilot telegram-login
-   ```
+1. Create an API id and hash at https://my.telegram.org > *API development tools* and enter
+   them in step 1.
+2. Enter your phone number (with country code, e.g. `+62812…`), then the login code Telegram
+   sends to your app, then your 2FA password if you use one. The listener connects within a
+   few seconds and the page shows "Mendengarkan sinyal".
+3. Trust the signal groups in Pengaturan, which lists the groups the listener has seen with
+   a button to trust each one (or `tradepilot telegram-chats` + `tradepilot add-source`).
 
-3. Find the signal group's id (channels and supergroups start with `-100`) and trust it,
-   with `tradepilot telegram-chats` + `tradepilot add-source`, or in the dashboard:
-   Pengaturan lists the groups the listener has seen, with a button to trust each one.
+The login code and 2FA password go straight to Telegram and are never stored. The API hash
+and the resulting session are stored encrypted (see *Credentials* below). The listener
+service always runs: without a login it waits, and it reconnects by itself after a login or
+logout on the dashboard.
+
+Terminal alternative: put `TELEGRAM_API_ID`/`TELEGRAM_API_HASH` in `.env`
+(`sudo tradepilot config`) and run `sudo tradepilot telegram-login`. That session file is
+used only while there is no dashboard login.
 
 New trusted chats are picked up within `TELEGRAM_SOURCE_REFRESH_SECONDS`; no restart needed.
 
@@ -190,13 +196,34 @@ watch `sudo tradepilot logs telegram`. Every ignored message is then logged with
 for example `ignored message 55192 from untrusted chat -5464854425`.
 
 To test without waiting for a real signal, trust your own *Saved Messages* chat (its id is
-your user id, shown by `telegram-login`) and post a signal there.
+your user id, shown on the Koneksi page) and post a signal there.
 
-**The session file `backend/.secrets/telegram.session` is a full login to your account.**
-It is git-ignored and only the service user can read it. Never share it. To revoke it, end
+**The Telegram session is a full login to your account**, whether stored in the database
+or in `backend/.secrets/telegram.session`. Never share it, the database or `.secrets`. To revoke it, end
 the session in Telegram: *Settings > Devices*. Using your account through the API is allowed
 by Telegram, but heavy automated use can get accounts limited; a second account that joins
 the same groups is the safer choice.
+
+## Binance API key (read-only)
+
+On the Koneksi page you can add a Binance API key to see your **real** USD-M Futures balance
+and open positions next to the paper account. TradePilot only makes signed `GET` requests to
+a fixed list of read endpoints (account, positions, key restrictions); it has no code that
+places orders or moves funds, and live trading stays locked. Paper prices still come from the
+public market data, without a key.
+
+Create the key with *Enable Reading* only, never *Enable Withdrawals*, and restrict it to the
+server's IP. The key is checked with Binance before it is saved; the page warns when
+withdrawals are enabled or the key has no IP restriction.
+
+## Credentials
+
+API keys, the Telegram API hash and the Telegram session entered on the dashboard are
+encrypted (Fernet) with the key in `backend/.secrets/secrets.key`, created by the installer
+(or set `SECRETS_KEY`). Keep that file with your backups: without it the stored credentials
+cannot be read and have to be entered again. Responses never contain a secret, only masked
+hints, and the audit log (`trade_events`, type `connection`) records connects and logins
+without any secret.
 
 ## Develop
 
@@ -224,3 +251,6 @@ dashboard is then at http://localhost:8080 on Windows too.
 - Orders filled before migration 0002 have no position record.
 - Tenant resolution comes from a header, with no authentication of its own. On a VPS the
   dashboard is reachable only through an SSH tunnel, or behind nginx basic auth + HTTPS.
+  This matters more now that the dashboard can log in to Telegram and hold API keys.
+- The Binance connection is read-only. Live order execution is not implemented and needs a
+  separate, explicitly approved change (ADR 0006).
