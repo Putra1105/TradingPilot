@@ -30,6 +30,11 @@ class SettingsOut(_ReadModel):
     default_stop_loss_enabled: bool
     default_stop_loss_pct: Money
     move_stop_to_entry_after_tp1: bool
+    live_max_margin_usdt: Money
+    live_daily_loss_limit_usdt: Money
+    live_max_open_positions: int
+    # Read-only here: changed through /api/v1/trading/mode (REAL needs extra checks).
+    execution_mode: str
     # Read-only: fixed by the environment and code, never editable from the dashboard.
     paper_trading_enabled: bool
     live_trading_enabled: bool
@@ -56,6 +61,9 @@ class SettingsUpdate(BaseModel):
     default_stop_loss_enabled: bool | None = None
     default_stop_loss_pct: Money | None = Field(default=None, gt=0, lt=100)
     move_stop_to_entry_after_tp1: bool | None = None
+    live_max_margin_usdt: Money | None = Field(default=None, gt=0, le=Decimal("1000000"))
+    live_daily_loss_limit_usdt: Money | None = Field(default=None, gt=0, le=Decimal("1000000"))
+    live_max_open_positions: int | None = Field(default=None, ge=1, le=50)
 
     @field_validator("allowed_symbols")
     @classmethod
@@ -84,6 +92,8 @@ class PositionOut(_ReadModel):
     # The stop it opened with; differs from stop_loss once the stop moved to the entry.
     initial_stop_loss: Money | None = None
     move_stop_to_entry_after_tp1: bool = False
+    # Real-money position (REAL mode).
+    is_live: bool = False
     stop_loss_is_default: bool = False
     take_profits: list[Money]
     take_profits_hit: int
@@ -117,6 +127,10 @@ class ComponentStatus(BaseModel):
 class SummaryOut(BaseModel):
     paper_trading_enabled: bool
     live_trading_enabled: bool
+    # The tenant's mode. The figures below are the paper account's; real positions are in
+    # the position lists (is_live) and the real balance on the Koneksi page.
+    execution_mode: str = "PAPER"
+    live_open_positions: int = 0
     starting_balance: Money
     realized_pnl: Money
     realized_pnl_pct: Money | None  # of the starting balance

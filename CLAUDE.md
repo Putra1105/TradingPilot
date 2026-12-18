@@ -39,9 +39,13 @@ Initial execution mode:
 ## Trading Safety
 
 1. PAPER_TRADING_ENABLED must be true.
-2. LIVE_TRADING_ENABLED must remain false.
-3. Never add real-money execution without explicit approval.
-4. Never bypass risk validation.
+2. Real-money execution (REAL mode) was approved by the owner on 2026-12-18 and exists only
+   behind the gates of docs/adr/0008-real-money-mode.md: LIVE_TRADING_ENABLED=true on the
+   server, a dashboard password, a Binance key with Futures on and Withdraw off, the REAL
+   guards (margin cap, daily loss limit, max open positions) and an emergency stop.
+   LIVE_TRADING_ENABLED stays false by default. Never weaken, skip or bypass these gates.
+3. Never add any other real-money path without explicit approval.
+4. Never bypass risk validation (REAL always enforces risk limits).
 5. Never trust unvalidated Telegram messages.
 6. Reject ambiguous signals.
 7. Never use float for monetary calculations.

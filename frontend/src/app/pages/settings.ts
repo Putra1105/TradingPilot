@@ -7,10 +7,11 @@ import { Api } from '../api';
 import { dateTime, errorText, poll } from '../format';
 import { CandidateChat, SettingsUpdate, Source, TradeEvent, TradingSettings } from '../models';
 import { FieldName, Warning, fieldErrors, riskWarnings } from '../risk-warnings';
+import { ModePanel } from './mode-panel';
 
 @Component({
   selector: 'app-settings',
-  imports: [ReactiveFormsModule],
+  imports: [ReactiveFormsModule, ModePanel],
   template: `
     <div class="page-head">
       <div>
@@ -19,10 +20,7 @@ import { FieldName, Warning, fieldErrors, riskWarnings } from '../risk-warnings'
       </div>
     </div>
 
-    <div class="notice info">
-      🔒 <strong>Mode: PAPER TRADING.</strong> Live trading terkunci di server dan tidak bisa
-      diaktifkan dari dashboard.
-    </div>
+    <app-mode-panel />
 
     @if (message(); as m) {
       <div class="notice" [class.success]="m.ok" [class.error]="!m.ok">{{ m.text }}</div>

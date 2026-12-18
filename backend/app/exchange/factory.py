@@ -4,13 +4,14 @@ from app.exchange.paper import PaperExchangeAdapter
 
 
 class LiveTradingForbidden(RuntimeError):
-    pass
+    """A real-money order would be placed without every check of ADR 0008 passing."""
 
 
 def get_exchange_adapter(settings: Settings) -> ExchangeAdapter:
-    # Settings validation already refuses live mode; this is a second, independent guard.
-    if settings.live_trading_enabled or not settings.paper_trading_enabled:
-        raise LiveTradingForbidden("only paper or testnet trading is allowed")
+    """The server's default adapter (PAPER or TESTNET). Never a real-money adapter: REAL is
+    per tenant and built only by services/trading_mode.py."""
+    if not settings.paper_trading_enabled:
+        raise LiveTradingForbidden("PAPER_TRADING_ENABLED must be true")
     if settings.execution_mode == "TESTNET":
         # Imported here so PAPER mode never builds an HTTP client.
         from app.exchange.binance_testnet import BinanceTestnetAdapter

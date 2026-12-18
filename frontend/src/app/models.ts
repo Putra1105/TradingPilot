@@ -55,6 +55,7 @@ export interface Position {
   stop_loss: Decimal;
   initial_stop_loss: Decimal | null;
   move_stop_to_entry_after_tp1: boolean;
+  is_live: boolean;
   stop_loss_is_default: boolean;
   take_profits: Decimal[];
   take_profits_hit: number;
@@ -126,6 +127,10 @@ export interface TradingSettings {
   default_stop_loss_enabled: boolean;
   default_stop_loss_pct: Decimal;
   move_stop_to_entry_after_tp1: boolean;
+  live_max_margin_usdt: Decimal;
+  live_daily_loss_limit_usdt: Decimal;
+  live_max_open_positions: number;
+  execution_mode: ExecutionMode;
   paper_trading_enabled: boolean;
   live_trading_enabled: boolean;
   updated_at: string;
@@ -147,6 +152,9 @@ export type SettingsUpdate = Partial<
     | 'default_stop_loss_enabled'
     | 'default_stop_loss_pct'
     | 'move_stop_to_entry_after_tp1'
+    | 'live_max_margin_usdt'
+    | 'live_daily_loss_limit_usdt'
+    | 'live_max_open_positions'
   >
 >;
 
@@ -258,4 +266,24 @@ export interface TelegramStatus {
     source: 'web' | 'file' | null;
     user: string | null;
   };
+}
+
+export type ExecutionMode = 'PAPER' | 'TESTNET' | 'REAL';
+
+export interface ModeInfo {
+  mode: ExecutionMode;
+  testnet_available: boolean;
+  live_allowed_on_server: boolean;
+  password_set: boolean;
+  live_ready: boolean;
+  live_problems: string[];
+  live_warnings: string[];
+  live_open_positions: number;
+  emergency_pending: boolean;
+  confirm_word: string;
+}
+
+export interface AuthStatus {
+  password_set: boolean;
+  logged_in: boolean;
 }

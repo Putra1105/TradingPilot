@@ -1,7 +1,8 @@
-"""Binance USD-M Futures TESTNET adapter: real order flow, fake funds.
+"""Binance USD-M Futures adapters: TESTNET (fake funds) and REAL (real money).
 
-Safety: the client only talks to a Binance testnet host (checked here and in Settings) and
-only to the endpoints in ENDPOINTS. There is no code path to mainnet.
+Safety: each adapter only talks to its own hosts (BinanceTestnetAdapter: the testnet hosts,
+BinanceLiveAdapter: fapi.binance.com) and only to the endpoints in ENDPOINTS. The REAL
+adapter is built only by services/trading_mode.py, after the checks of ADR 0008.
 
 Order flow for one signal (see docs/adr/0007-binance-testnet-execution.md):
 1. Entry: ISOLATED margin, the signal's leverage, a GTC LIMIT order whose client id is the
@@ -25,7 +26,7 @@ from urllib.parse import urlencode, urlparse
 
 import httpx
 
-from app.core.config import TESTNET_HOSTS
+from app.core.config import LIVE_BASE_URL, LIVE_HOSTS, TESTNET_HOSTS
 from app.domain.enums import OrderStatus, Side
 from app.exchange.base import (
     ExchangeAdapter,
@@ -139,9 +140,20 @@ def _close_side(side: Side) -> str:
     return "SELL" if side is Side.LONG else "BUY"
 
 
+def close_id(client_order_id: str) -> str:
+    """Client id of the market order that closes a position by hand (emergency stop)."""
+    return f"{client_order_id[:32]}-x"
+
+
+def breakeven_stop_id(client_order_id: str) -> str:
+    """Client id of the stop that replaces the original one at the entry (after TP1)."""
+    return f"{client_order_id[:32]}-be"
+
+
 class BinanceTestnetAdapter(ExchangeAdapter):
     name = "binance-testnet"
     is_live = False
+    allowed_hosts: frozenset[str] = TESTNET_HOSTS
 
     def __init__(
         self,
@@ -150,12 +162,12 @@ class BinanceTestnetAdapter(ExchangeAdapter):
         base_url: str = "https://demo-fapi.binance.com",
         client: httpx.Client | None = None,
     ) -> None:
-        # Second, independent guard (Settings checks the same): testnet hosts only.
+        # Second, independent guard (Settings checks the same): this adapter's hosts only.
         url = urlparse(base_url)
-        if url.scheme != "https" or url.hostname not in TESTNET_HOSTS:
-            raise ExchangeError(f"refusing non-testnet Binance host: {base_url}")
+        if url.scheme != "https" or url.hostname not in self.allowed_hosts:
+            raise ExchangeError(f"refusing Binance host {base_url} for {self.name}")
         if not api_key or not api_secret:
-            raise ExchangeError("testnet API key and secret are required")
+            raise ExchangeError("Binance API key and secret are required")
         self._api_key = api_key
         self._secret = api_secret.encode()
         self._client = client or httpx.Client(base_url=base_url, timeout=10.0)
@@ -220,7 +232,7 @@ class BinanceTestnetAdapter(ExchangeAdapter):
             except (KeyError, ExchangeError):
                 continue
         if symbol not in self._filters:
-            raise ExchangeError(f"{symbol} is not tradeable on the testnet")
+            raise ExchangeError(f"{symbol} is not tradeable on {self.name}")
         return self._filters[symbol]
 
     # ---- entry ----------------------------------------------------------------
@@ -240,7 +252,7 @@ class BinanceTestnetAdapter(ExchangeAdapter):
 
     def get_order(self, client_order_id: str, symbol: str | None = None) -> OrderResult | None:
         if symbol is None:
-            raise ExchangeError("the testnet needs the symbol to look up an order")
+            raise ExchangeError("Binance needs the symbol to look up an order")
         try:
             data = self._request(
                 "GET", "/fapi/v1/order", {"symbol": symbol, "origClientOrderId": client_order_id}
@@ -343,7 +355,12 @@ class BinanceTestnetAdapter(ExchangeAdapter):
         )
 
     def place_stop_loss(
-        self, client_order_id: str, symbol: str, side: Side, stop_loss: Decimal
+        self,
+        client_order_id: str,
+        symbol: str,
+        side: Side,
+        stop_loss: Decimal,
+        algo_id: str | None = None,
     ) -> None:
         filters = self.filters(symbol)
         self._request(
@@ -358,7 +375,7 @@ class BinanceTestnetAdapter(ExchangeAdapter):
                 "closePosition": "true",
                 "workingType": "MARK_PRICE",
                 "priceProtect": "true",
-                "clientAlgoId": stop_loss_id(client_order_id),
+                "clientAlgoId": algo_id or stop_loss_id(client_order_id),
             },
         )
 
@@ -394,3 +411,52 @@ class BinanceTestnetAdapter(ExchangeAdapter):
         except BinanceRequestError as exc:
             # Already triggered, cancelled or never placed: nothing left to cancel.
             logger.info("cancel %s: %s", client_algo_id, exc)
+
+    # ---- manual close (emergency stop) -----------------------------------------------
+
+    def close_position_market(
+        self, client_order_id: str, symbol: str, side: Side, quantity: Decimal
+    ) -> OrderResult | None:
+        """Close what is left of a position with one reduce-only MARKET order.
+
+        Idempotent: the order has a fixed client id and is looked up first. Returns None when
+        the quantity rounds to nothing.
+        """
+        cid = close_id(client_order_id)
+        if existing := self.get_order(cid, symbol):
+            return existing
+        filters = self.filters(symbol)
+        qty = round_to_step(quantity, filters.step_size)
+        if qty <= 0:
+            return None
+        data = self._request(
+            "POST",
+            "/fapi/v1/order",
+            {
+                "symbol": symbol,
+                "side": _close_side(side),
+                "type": "MARKET",
+                "quantity": _plain(qty),
+                "reduceOnly": "true",
+                "newClientOrderId": cid,
+                "newOrderRespType": "RESULT",
+            },
+        )
+        return self._result(cid, data)
+
+
+class BinanceLiveAdapter(BinanceTestnetAdapter):
+    """REAL money: the same order flow on fapi.binance.com. See ADR 0008."""
+
+    name = "binance-live"
+    is_live = True
+    allowed_hosts = LIVE_HOSTS
+
+    def __init__(
+        self,
+        api_key: str,
+        api_secret: str,
+        base_url: str = LIVE_BASE_URL,
+        client: httpx.Client | None = None,
+    ) -> None:
+        super().__init__(api_key, api_secret, base_url=base_url, client=client)

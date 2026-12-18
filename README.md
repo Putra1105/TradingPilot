@@ -1,8 +1,9 @@
 # TradePilot
 
 Automated crypto trading from Telegram signals, targeting Binance USD-M Futures.
-**Paper trading only.** The app refuses to start if `LIVE_TRADING_ENABLED` is true or
-`PAPER_TRADING_ENABLED` is false, and the exchange factory refuses any live adapter.
+**Paper trading by default.** Each tenant picks PAPER, TESTNET (fake funds) or REAL (real
+money) on the dashboard. REAL stays off until the server allows it and every gate of
+[ADR 0008](docs/adr/0008-real-money-mode.md) passes; see "Real-money mode" below.
 
 Agent and contributor rules are in [CLAUDE.md](CLAUDE.md). Architecture decisions are in
 [docs/adr](docs/adr).
@@ -152,7 +153,9 @@ sudo /opt/tradepilot/deploy/install.sh --domain trade.example.com --email you@ex
 | `tradepilot telegram-chats` | List your chats with their ids |
 | `tradepilot add-source <chat-id> "Name"` | Trust a signal group (uses the tenant in `.env`) |
 | `tradepilot tenant-id` | Print the tenant id |
-| `tradepilot web-password` | New dashboard password (domain mode) |
+| `tradepilot set-password` | Dashboard login password (needed for REAL) |
+| `tradepilot live on\|off\|status` | Allow or forbid REAL (real-money) mode on this server |
+| `tradepilot web-password` | New nginx password (domain mode) |
 
 Services: `tradepilot-api` (uvicorn on 127.0.0.1:8000), `tradepilot-worker`,
 `tradepilot-monitor`, `tradepilot-telegram`, grouped by `tradepilot.target`. They restart on
@@ -221,16 +224,15 @@ the session in Telegram: *Settings > Devices*. Using your account through the AP
 by Telegram, but heavy automated use can get accounts limited; a second account that joins
 the same groups is the safer choice.
 
-## Binance API key (read-only)
+## Binance API key
 
 On the Koneksi page you can add a Binance API key to see your **real** USD-M Futures balance
-and open positions next to the paper account. TradePilot only makes signed `GET` requests to
-a fixed list of read endpoints (account, positions, key restrictions); it has no code that
-places orders or moves funds, and live trading stays locked. Paper prices still come from the
-public market data, without a key.
+and open positions next to the paper account. In PAPER and TESTNET mode the key is only read
+(signed `GET` requests to account, positions, key restrictions). Only in REAL mode is it used
+to place and close orders. Paper prices come from the public market data, without a key.
 
-Create the key with *Enable Reading* only, never *Enable Withdrawals*, and restrict it to the
-server's IP. The key is checked with Binance before it is saved; the page warns when
+Create the key with *Enable Reading* (and *Enable Futures* only if you will use REAL), never
+*Enable Withdrawals*, and restrict it to the server's IP. The key is checked with Binance before it is saved; the page warns when
 withdrawals are enabled or the key has no IP restriction.
 
 ## Binance testnet (fake funds)
@@ -258,6 +260,30 @@ What changes:
 Only the testnet hosts are accepted (`demo-fapi.binance.com`, `testnet.binancefuture.com`);
 any other URL stops the app at startup. Real-money trading remains impossible. Details and
 limits are in `docs/adr/0007-binance-testnet-execution.md`.
+
+## Real-money mode (REAL)
+
+REAL trades with real money on Binance USD-M Futures, with the same order flow as the
+testnet. Turning it on takes, in order:
+
+1. `sudo tradepilot set-password`: a dashboard password (asked on the server, never on the
+   web). From then on the dashboard asks for it.
+2. On Koneksi, a Binance key with *Futures* on and *Withdraw* off (an IP restriction is
+   strongly advised; it needs a fixed IP, e.g. a VPS).
+3. `sudo tradepilot live on` (asks you to type REAL): the server permission,
+   `LIVE_TRADING_ENABLED=true`.
+4. On Pengaturan → *Mode eksekusi*: set the REAL limits (margin per trade, daily loss limit,
+   max open real positions), choose *Real*, type REAL and your password.
+
+Every real entry is checked again: the server permission, the key, the Binance balance (used
+for sizing, risk limits always on) and the three REAL limits. A signal that fails is recorded
+as FAILED, nothing is sent. Real positions carry a **REAL** badge and are kept out of the paper
+account.
+
+**STOP DARURAT** (sidebar, shown in REAL or while real positions are open): back to PAPER at
+once, and within a few seconds the monitor cancels pending entries and protective orders and
+closes every exchange position with a market order. `sudo tradepilot live off` stops new real
+entries; positions already open stay protected on Binance.
 
 ## Credentials
 
@@ -290,12 +316,11 @@ dashboard is then at http://localhost:8080 on Windows too.
   No fees, slippage or funding are applied.
 - Prices are polled, so a wick that touches a level and reverses within one poll interval
   is missed. Liquidation is only estimated (risk check `STOP_BEYOND_LIQUIDATION`).
-- Positions cannot be closed manually from the dashboard.
+- Single positions cannot be closed from the dashboard (only all of them, with STOP DARURAT).
 - Orders filled before migration 0002 have no position record.
-- Tenant resolution comes from a header, with no authentication of its own. On a VPS the
-  dashboard is reachable only through an SSH tunnel, or behind nginx basic auth + HTTPS.
-  This matters more now that the dashboard can log in to Telegram and hold API keys.
-- The Binance connection is read-only. Live order execution is not implemented and needs a
-  separate, explicitly approved change (ADR 0006). Testnet execution (ADR 0007) is the step
-  before it: no fees or funding in its PnL, and about one poll interval (3 s) without a stop
-  on the exchange right after an entry fills.
+- Without a dashboard password (`sudo tradepilot set-password`) the tenant id alone opens
+  the dashboard. Set one, and keep the dashboard behind an SSH tunnel or nginx basic auth +
+  HTTPS. REAL mode requires the password.
+- TESTNET and REAL: no fees or funding in the PnL, and about one poll interval (3 s) without
+  a stop on the exchange right after an entry fills. The emergency stop runs on the monitor's
+  next pass, not instantly.

@@ -21,6 +21,8 @@ class CloseReason(StrEnum):
     STOP_LOSS = "STOP_LOSS"
     LIQUIDATION = "LIQUIDATION"
     BREAKEVEN = "BREAKEVEN"
+    # Closed by hand on the exchange (emergency stop).
+    MANUAL_CLOSE = "MANUAL_CLOSE"
 
 
 @dataclass(frozen=True, slots=True)

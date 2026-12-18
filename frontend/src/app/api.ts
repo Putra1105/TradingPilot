@@ -3,9 +3,12 @@ import { inject, Injectable } from '@angular/core';
 import { Observable } from 'rxjs';
 
 import {
+  AuthStatus,
   BinanceAccount,
   BinanceStatus,
   CandidateChat,
+  ExecutionMode,
+  ModeInfo,
   Position,
   PositionDetail,
   SettingsUpdate,
@@ -24,6 +27,30 @@ const CONN = '/api/v1/connections';
 @Injectable({ providedIn: 'root' })
 export class Api {
   private readonly http = inject(HttpClient);
+
+  authStatus(): Observable<AuthStatus> {
+    return this.http.get<AuthStatus>('/api/v1/auth/status');
+  }
+
+  login(tenantId: string, password: string): Observable<AuthStatus> {
+    return this.http.post<AuthStatus>('/api/v1/auth/login', { tenant_id: tenantId, password });
+  }
+
+  logout(): Observable<void> {
+    return this.http.post<void>('/api/v1/auth/logout', {});
+  }
+
+  mode(): Observable<ModeInfo> {
+    return this.http.get<ModeInfo>('/api/v1/trading/mode');
+  }
+
+  setMode(mode: ExecutionMode, confirm?: string, password?: string): Observable<ModeInfo> {
+    return this.http.put<ModeInfo>('/api/v1/trading/mode', { mode, confirm, password });
+  }
+
+  emergencyStop(): Observable<ModeInfo> {
+    return this.http.post<ModeInfo>('/api/v1/trading/emergency-stop', {});
+  }
 
   summary(): Observable<Summary> {
     return this.http.get<Summary>('/api/v1/summary');

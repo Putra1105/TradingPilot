@@ -369,3 +369,8 @@ pre.raw {
 .progress span.hit {
   background: var(--profit);
 }
+
+.notice.warn {
+  border-color: var(--warn);
+  color: var(--warn);
+}

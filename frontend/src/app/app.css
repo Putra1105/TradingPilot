@@ -142,3 +142,33 @@ nav a.active {
     padding: 20px 16px;
   }
 }
+
+.mode-badge.testnet {
+  color: var(--warn, #f5b041);
+}
+
+.mode-badge.real {
+  color: #fff;
+  background: var(--loss, #e74c3c);
+  padding: 2px 6px;
+  border-radius: 4px;
+  display: inline-block;
+}
+
+.emergency {
+  width: 100%;
+  margin: 0 0 14px;
+  padding: 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--loss, #e74c3c);
+  color: #fff;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.emergency:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}

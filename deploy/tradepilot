@@ -24,7 +24,9 @@ Usage: sudo tradepilot <command>
   add-source <chat-id> "Name"   trust a signal group (tenant from .env;
                     pass a tenant id first to use another tenant)
   tenant-id         print the tenant id used by the dashboard
-  web-password      set a new dashboard password (public domain mode)
+  set-password      set the dashboard login password (needed for REAL mode)
+  live on|off|status  allow or forbid REAL (real-money) mode on this server
+  web-password      set a new nginx password (public domain mode)
 EOF
 }
 
@@ -37,6 +39,17 @@ restart_all() {
     systemctl restart "${CORE[@]}"
     if listener_enabled; then
         systemctl restart tradepilot-telegram
+    fi
+}
+
+env_tenant() { sed -n 's/^TELEGRAM_TENANT_ID=//p' "$BACKEND/.env"; }
+
+set_env() {  # set_env KEY VALUE: replace the line, or append it
+    local key=$1 value=$2
+    if grep -q "^${key}=" "$BACKEND/.env"; then
+        sed -i "s/^${key}=.*/${key}=${value}/" "$BACKEND/.env"
+    else
+        printf '%s=%s\n' "$key" "$value" >>"$BACKEND/.env"
     fi
 }
 
@@ -86,7 +99,7 @@ case "$cmd" in
         fi
         ;;
     tenant-id)
-        sed -n 's/^TELEGRAM_TENANT_ID=//p' "$BACKEND/.env"
+        env_tenant
         ;;
     web-password)
         DOMAIN=""
@@ -103,9 +116,47 @@ case "$cmd" in
         systemctl reload nginx
         echo "Dashboard user: admin   new password: $password"
         ;;
+    set-password)
+        tenant="${1:-$(env_tenant)}"
+        [[ -n $tenant ]] || { echo "No tenant: pass one, or set TELEGRAM_TENANT_ID" >&2; exit 1; }
+        cli set-password "$tenant"
+        ;;
+    live)
+        case "${1:-status}" in
+            on)
+                cat <<'EOF'
+REAL mode trades with REAL MONEY on Binance USD-M Futures.
+After this, the dashboard can switch to REAL (it also needs a dashboard password,
+a Binance key with Futures on and Withdraw off, your password and typing REAL).
+Losses are real and can be large. Start with small limits.
+EOF
+                read -r -p "Type REAL to allow real-money mode on this server: " answer
+                [[ $answer == REAL ]] || { echo "Not changed."; exit 1; }
+                set_env LIVE_TRADING_ENABLED true
+                restart_all
+                echo "REAL mode is now allowed on this server. Switch it on in the dashboard."
+                ;;
+            off)
+                set_env LIVE_TRADING_ENABLED false
+                restart_all
+                echo "REAL mode forbidden: no new real orders. Open real positions stay protected."
+                ;;
+            status)
+                if grep -qi '^LIVE_TRADING_ENABLED=true' "$BACKEND/.env"; then
+                    echo "REAL mode: allowed on this server"
+                else
+                    echo "REAL mode: forbidden on this server"
+                fi
+                ;;
+            *)
+                echo "usage: sudo tradepilot live on|off|status" >&2
+                exit 1
+                ;;
+        esac
+        ;;
     add-source)
         if (($# == 2)); then
-            tenant=$(sed -n 's/^TELEGRAM_TENANT_ID=//p' "$BACKEND/.env")
+            tenant=$(env_tenant)
             [[ -n $tenant ]] || { echo "TELEGRAM_TENANT_ID is not set: run sudo tradepilot config" >&2; exit 1; }
             set -- "$tenant" "$@"
         fi

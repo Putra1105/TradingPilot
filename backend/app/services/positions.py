@@ -94,6 +94,8 @@ def apply_mark_price(
 def move_stop(session: Session, position: Position, new_stop: Decimal, why: str) -> None:
     """Change the stop of an open position and record it as a trade event."""
     old = position.stop_loss
+    if position.initial_stop_loss is None:
+        position.initial_stop_loss = old
     position.stop_loss = new_stop
     transition(
         session,

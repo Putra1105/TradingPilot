@@ -1,7 +1,7 @@
 """Dashboard endpoints. Reads, plus edits to settings and trusted sources (data only).
 
 No trading happens here: positions are opened by the worker and closed by the position
-monitor. Live trading is reported, never changeable.
+monitor. The execution mode is changed through routes/trading.py.
 """
 
 import json
@@ -10,7 +10,6 @@ import uuid
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from functools import lru_cache
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -20,7 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.deps import DbSession, TenantId
+from app.api.deps import DbSession, RedisClient, TenantId, get_redis
 from app.core.config import Settings, get_settings
 from app.core.status import (
     HEARTBEAT_STALE_SECONDS,
@@ -62,14 +61,8 @@ AppSettings = Annotated[Settings, Depends(get_settings)]
 Limit = Annotated[int, Query(ge=1, le=500)]
 
 
-@lru_cache
-def get_redis() -> Redis:
-    return Redis.from_url(
-        get_settings().redis_url, decode_responses=True, socket_timeout=2, socket_connect_timeout=2
-    )
-
-
-RedisClient = Annotated[Redis, Depends(get_redis)]
+# Kept importable from here: tests override dashboard.get_redis.
+__all__ = ["RedisClient", "get_redis", "router"]
 
 
 def _source_names(db: Session, tenant_id: uuid.UUID) -> dict[uuid.UUID, str]:
@@ -141,7 +134,9 @@ def summary(db: DbSession, tenant_id: TenantId, settings: AppSettings, redis: Re
     closed_pnls = list(
         db.scalars(
             select(Position.realized_pnl).where(
-                Position.tenant_id == tenant_id, Position.status == PositionStatus.CLOSED
+                Position.tenant_id == tenant_id,
+                Position.status == PositionStatus.CLOSED,
+                Position.is_live.is_(False),
             )
         )
     )
@@ -159,6 +154,8 @@ def summary(db: DbSession, tenant_id: TenantId, settings: AppSettings, redis: Re
     return SummaryOut(
         paper_trading_enabled=settings.paper_trading_enabled,
         live_trading_enabled=settings.live_trading_enabled,
+        execution_mode=row.execution_mode,
+        live_open_positions=len(open_positions(db, tenant_id, live=True)),
         starting_balance=row.paper_starting_balance,
         realized_pnl=realized,
         realized_pnl_pct=pnl_pct(realized, row.paper_starting_balance),

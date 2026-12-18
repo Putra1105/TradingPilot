@@ -12,6 +12,9 @@ from app.domain.risk import RiskLimits
 # Hosts of Binance's USD-M Futures test environment (fake funds). Nothing else is accepted
 # for TESTNET mode, so a mainnet URL can never be configured by mistake.
 TESTNET_HOSTS = frozenset({"demo-fapi.binance.com", "testnet.binancefuture.com"})
+# Binance USD-M Futures with real money. Only used in REAL mode (see ADR 0008).
+LIVE_HOSTS = frozenset({"fapi.binance.com"})
+LIVE_BASE_URL = "https://fapi.binance.com"
 
 
 class Settings(BaseSettings):
@@ -26,10 +29,14 @@ class Settings(BaseSettings):
 
     # Trading safety switches. Startup fails unless paper is on and live is off.
     paper_trading_enabled: bool = True
+    # Server-side permission for REAL mode (ADR 0008). False: the dashboard cannot switch a
+    # tenant to real money, whatever else is set. Turn on with: sudo tradepilot live on
     live_trading_enabled: bool = False
 
-    # PAPER: orders are simulated in-process. TESTNET: orders go to Binance's USD-M Futures
-    # test environment (fake funds) with the testnet key below. Real money is never possible.
+    # Mode for a tenant that has not picked one on the dashboard yet. PAPER: orders are
+    # simulated in-process. TESTNET: orders go to Binance's USD-M Futures test environment
+    # (fake funds) with the testnet key below. REAL is never a default: it is chosen on the
+    # dashboard, behind the checks of ADR 0008.
     execution_mode: Literal["PAPER", "TESTNET"] = "PAPER"
     binance_testnet_base_url: str = "https://demo-fapi.binance.com"
     binance_testnet_api_key: SecretStr | None = None
@@ -76,15 +83,16 @@ class Settings(BaseSettings):
     secrets_key: SecretStr | None = None
     secrets_key_file: str = ".secrets/secrets.key"
 
+    # Dashboard login (set the password with: sudo tradepilot set-password).
+    dashboard_session_hours: int = Field(default=12, ge=1, le=24 * 30)
+    # Send the session cookie over HTTPS only. Turn on when the dashboard is served on https.
+    dashboard_cookie_secure: bool = False
+
     @model_validator(mode="after")
     def _enforce_safety(self) -> "Settings":
-        if self.live_trading_enabled:
-            raise ValueError(
-                "LIVE_TRADING_ENABLED must be false: real-money execution is not approved."
-            )
         if not self.paper_trading_enabled:
             raise ValueError("PAPER_TRADING_ENABLED must be true.")
-        if self.execution_mode == "TESTNET":
+        if self.execution_mode == "TESTNET" or self.testnet_available:
             url = urlparse(self.binance_testnet_base_url)
             if url.scheme != "https" or url.hostname not in TESTNET_HOSTS:
                 raise ValueError(
@@ -109,6 +117,11 @@ class Settings(BaseSettings):
             max_stop_loss_distance_pct=self.max_stop_loss_distance_pct,
             allowed_symbols=symbols or None,
         )
+
+    @property
+    def testnet_available(self) -> bool:
+        """A tenant can pick TESTNET only when the server has a testnet key."""
+        return bool(self.binance_testnet_api_key and self.binance_testnet_api_secret)
 
 
 @lru_cache

@@ -1,11 +1,16 @@
-"""Keep testnet orders and positions in step with the exchange.
+"""Keep exchange orders and positions (TESTNET and REAL) in step with Binance.
 
-Run every monitor pass when EXECUTION_MODE=TESTNET:
+Run every monitor pass, per (tenant, exchange) that has working orders or open positions:
 - reconcile_entries: entry orders still working on the exchange (SUBMITTED / partly
   filled). A fill opens the position; an entry not filled within the timeout is cancelled.
 - sync_positions: for every open testnet position, make sure its stop loss and take-profit
   orders exist (placing any that are missing, so a failed placement is retried), and turn
   the ones Binance executed into position fills at the real price and quantity.
+
+- breakeven: with the rule on, once TP1 filled the stop order is replaced by one at the
+  entry (its own client id, so the move is idempotent too).
+- emergency_close: cancel working entries and protective orders and close what is left of
+  every exchange position with a reduce-only MARKET order (the dashboard's emergency stop).
 
 Every step is idempotent: orders have deterministic client ids and are looked up before
 they are placed, so a crash or a repeated pass never places a second order.
@@ -25,13 +30,14 @@ from app.domain.positions import CloseReason, Fill, pnl
 from app.exchange.base import ExchangeError
 from app.exchange.binance_testnet import (
     BinanceTestnetAdapter,
+    breakeven_stop_id,
     plan_take_profits,
     stop_loss_id,
     take_profit_id,
 )
 from app.services.events import transition
 from app.services.execution import _open_position
-from app.services.positions import apply_fill
+from app.services.positions import apply_fill, move_stop
 
 logger = logging.getLogger(__name__)
 
@@ -50,13 +56,17 @@ def reconcile_entries(
     adapter: BinanceTestnetAdapter,
     entry_timeout: timedelta,
     now: datetime | None = None,
+    tenant_id: uuid.UUID | None = None,
 ) -> int:
-    """Update working entry orders from the exchange. Returns how many changed."""
+    """Update working entry orders from the exchange. Returns how many changed.
+
+    tenant_id limits the pass to one tenant (REAL: each tenant has its own key)."""
     now = now or datetime.now(UTC)
     with session_factory() as session:
-        ids = session.scalars(
-            select(Order.id).where(Order.exchange == adapter.name, Order.status.in_(_WORKING))
-        ).all()
+        stmt = select(Order.id).where(Order.exchange == adapter.name, Order.status.in_(_WORKING))
+        if tenant_id is not None:
+            stmt = stmt.where(Order.tenant_id == tenant_id)
+        ids = session.scalars(stmt).all()
     changed = 0
     for order_id in ids:
         try:
@@ -121,19 +131,29 @@ def _reconcile_one(
 # ---- positions --------------------------------------------------------------------
 
 
+def _open_exchange_positions(
+    session: Session, exchange: str, tenant_id: uuid.UUID | None
+) -> list[uuid.UUID]:
+    stmt = (
+        select(Position.id)
+        .join(Order, Order.id == Position.order_id)
+        .where(Position.status == PositionStatus.OPEN, Order.exchange == exchange)
+    )
+    if tenant_id is not None:
+        stmt = stmt.where(Position.tenant_id == tenant_id)
+    return list(session.scalars(stmt).all())
+
+
 def sync_positions(
     session_factory: sessionmaker[Session],
     adapter: BinanceTestnetAdapter,
     now: datetime | None = None,
+    tenant_id: uuid.UUID | None = None,
 ) -> int:
-    """Protect and update every open testnet position. Returns the number of fills."""
+    """Protect and update every open position on this exchange. Returns the number of fills."""
     now = now or datetime.now(UTC)
     with session_factory() as session:
-        ids = session.scalars(
-            select(Position.id)
-            .join(Order, Order.id == Position.order_id)
-            .where(Position.status == PositionStatus.OPEN, Order.exchange == adapter.name)
-        ).all()
+        ids = _open_exchange_positions(session, adapter.name, tenant_id)
     fills = 0
     for position_id in ids:
         try:
@@ -182,15 +202,17 @@ def _sync_one(
                 )
                 remaining -= qty
 
-        sl = adapter.get_protective(stop_loss_id(cid), symbol)
+        moved = _stop_moved(position)
+        sl_id = breakeven_stop_id(cid) if moved else stop_loss_id(cid)
+        sl = adapter.get_protective(sl_id, symbol)
         if sl is None and remaining > 0:
-            adapter.place_stop_loss(cid, symbol, side, position.stop_loss)
+            adapter.place_stop_loss(cid, symbol, side, position.stop_loss, algo_id=sl_id)
         elif sl is not None and sl.triggered and sl.executed_qty > 0 and sl.avg_price is not None:
             qty = min(sl.executed_qty, remaining)
             if qty > 0:
                 fills.append(
                     Fill(
-                        reason=CloseReason.STOP_LOSS,
+                        reason=CloseReason.BREAKEVEN if moved else CloseReason.STOP_LOSS,
                         price=sl.avg_price,
                         quantity=qty,
                         pnl=pnl(side, position.entry_price, sl.avg_price, qty),
@@ -199,11 +221,102 @@ def _sync_one(
 
         for fill in fills:
             apply_fill(session, position, fill, now)
+
+        if (
+            position.status == PositionStatus.OPEN
+            and position.move_stop_to_entry_after_tp1
+            and position.take_profits_hit > 0
+            and not _stop_moved(position)
+        ):
+            # Breakeven: replace the stop order by one at the entry, then record the move.
+            adapter.cancel_protective(stop_loss_id(cid))
+            adapter.place_stop_loss(
+                cid, symbol, side, position.entry_price, algo_id=breakeven_stop_id(cid)
+            )
+            move_stop(session, position, position.entry_price, "TP1 hit: stop moved to entry")
         session.commit()
 
         if position.status == PositionStatus.CLOSED:
-            # Nothing left to protect: remove the orders that did not trigger.
-            adapter.cancel_protective(stop_loss_id(cid))
-            for index in range(len(plan)):
-                adapter.cancel_protective(take_profit_id(cid, index))
+            _cancel_all_protection(adapter, cid, len(plan))
         return len(fills)
+
+
+def _stop_moved(position: Position) -> bool:
+    return position.initial_stop_loss is not None and position.stop_loss != (
+        position.initial_stop_loss
+    )
+
+
+def _cancel_all_protection(adapter: BinanceTestnetAdapter, cid: str, targets: int) -> None:
+    """Remove the protective orders that did not trigger (nothing left to protect)."""
+    adapter.cancel_protective(stop_loss_id(cid))
+    adapter.cancel_protective(breakeven_stop_id(cid))
+    for index in range(targets):
+        adapter.cancel_protective(take_profit_id(cid, index))
+
+
+# ---- emergency stop ---------------------------------------------------------------
+
+
+def emergency_close(
+    session_factory: sessionmaker[Session],
+    adapter: BinanceTestnetAdapter,
+    tenant_id: uuid.UUID,
+    now: datetime | None = None,
+) -> int:
+    """Cancel the tenant's working entries and close its open positions on this exchange.
+
+    Returns how many positions were closed. Safe to repeat."""
+    now = now or datetime.now(UTC)
+    # Working entries: cancel now (timeout 0); a partial fill opens a position, closed below.
+    reconcile_entries(session_factory, adapter, timedelta(0), now, tenant_id)
+    with session_factory() as session:
+        ids = _open_exchange_positions(session, adapter.name, tenant_id)
+    closed = 0
+    for position_id in ids:
+        try:
+            closed += _close_one(session_factory, adapter, position_id, now)
+        except ExchangeError:
+            logger.exception("emergency close failed for position %s", position_id)
+    return closed
+
+
+def _close_one(
+    session_factory: sessionmaker[Session],
+    adapter: BinanceTestnetAdapter,
+    position_id: uuid.UUID,
+    now: datetime,
+) -> int:
+    with session_factory() as session:
+        position = session.scalar(
+            select(Position).where(Position.id == position_id).with_for_update()
+        )
+        if position is None or position.status != PositionStatus.OPEN:
+            return 0
+        order = session.get(Order, position.order_id)
+        assert order is not None
+        cid, side = order.client_order_id, Side(position.side)
+        targets = len(position.take_profits)
+        # Protection first, so a stop cannot fire on a position that is being closed.
+        _cancel_all_protection(adapter, cid, targets)
+        result = adapter.close_position_market(
+            cid, position.symbol, side, position.remaining_quantity
+        )
+        if result is None or result.filled_quantity <= 0 or result.avg_fill_price is None:
+            logger.error("emergency close of %s did not fill: %s", position_id, result)
+            session.commit()
+            return 0
+        qty = min(result.filled_quantity, position.remaining_quantity)
+        apply_fill(
+            session,
+            position,
+            Fill(
+                reason=CloseReason.MANUAL_CLOSE,
+                price=result.avg_fill_price,
+                quantity=qty,
+                pnl=pnl(side, position.entry_price, result.avg_fill_price, qty),
+            ),
+            now,
+        )
+        session.commit()
+        return int(position.status == PositionStatus.CLOSED)

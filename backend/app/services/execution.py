@@ -131,6 +131,12 @@ def _create_pending_order(
         session.commit()
         return None
 
+    if adapter.is_live and (problem := live_guard_problem(context, plan.margin)):
+        code, detail = problem
+        transition(session, signal, SignalStatus.FAILED, {"code": code, "detail": detail})
+        session.commit()
+        return None
+
     order = Order(
         id=uuid.uuid4(),
         tenant_id=signal.tenant_id,
@@ -175,6 +181,31 @@ def _create_pending_order(
     return order
 
 
+def live_guard_problem(context: TradingContext, margin: Decimal) -> tuple[str, str] | None:
+    """Why a real-money entry must not be placed, or None. See ADR 0008."""
+    guard = context.live_guard
+    if context.mode != "REAL" or guard is None:
+        return ("LIVE_NOT_READY", "REAL mode guards are missing")
+    if margin > guard.max_margin_usdt:
+        return (
+            "LIVE_MARGIN_CAP",
+            f"margin {margin.quantize(Decimal('0.01'))} USDT above the cap of "
+            f"{guard.max_margin_usdt} USDT",
+        )
+    if guard.realized_today <= -guard.daily_loss_limit_usdt:
+        return (
+            "DAILY_LOSS_LIMIT",
+            f"realized today {guard.realized_today.quantize(Decimal('0.01'))} USDT reached the "
+            f"daily loss limit of {guard.daily_loss_limit_usdt} USDT",
+        )
+    if guard.open_positions >= guard.max_open_positions:
+        return (
+            "MAX_OPEN_POSITIONS",
+            f"{guard.open_positions} real positions open, the limit is {guard.max_open_positions}",
+        )
+    return None
+
+
 def _move_stop_to_entry(session: Session, tenant_id: uuid.UUID) -> bool:
     row = session.get(TenantSettings, tenant_id)
     return bool(row and row.move_stop_to_entry_after_tp1)
@@ -195,6 +226,7 @@ def _open_position(session: Session, order: Order, now: datetime) -> Position:
         stop_loss=order.stop_loss,
         initial_stop_loss=order.stop_loss,
         move_stop_to_entry_after_tp1=_move_stop_to_entry(session, order.tenant_id),
+        is_live=not order.is_paper,
         take_profits=list(order.take_profits),
         take_profits_hit=0,
         realized_pnl=Decimal(0),
@@ -239,6 +271,17 @@ def _apply_result(
     transition(session, signal, SignalStatus.EXECUTED, {"order_id": str(order.id)})
 
 
+def fail_signal(
+    session: Session, tenant_id: uuid.UUID, signal_id: uuid.UUID, code: str, detail: str
+) -> None:
+    """Mark an ACCEPTED signal FAILED without an order (e.g. REAL mode is not ready)."""
+    signal = _load_signal(session, tenant_id, signal_id)
+    no_order = _load_order(session, tenant_id, signal_id) is None
+    if signal.status == SignalStatus.ACCEPTED and no_order:
+        transition(session, signal, SignalStatus.FAILED, {"code": code, "detail": detail[:500]})
+    session.commit()
+
+
 def execute_signal(
     session: Session,
     *,
@@ -253,8 +296,10 @@ def execute_signal(
     A new order is never opened for a signal older than max_signal_age. An order that is
     already PENDING is still resumed, because it may already exist on the exchange.
     """
-    if adapter.is_live:
-        raise LiveTradingForbidden("live exchange adapters are not allowed")
+    if adapter.is_live and (context.mode != "REAL" or context.live_guard is None):
+        # Only the REAL-mode resolver (services/trading_mode.py) builds a live adapter and a
+        # context with its guards; anything else is a bug and must not reach the exchange.
+        raise LiveTradingForbidden("real-money execution needs a REAL-mode context")
 
     now = now or datetime.now(UTC)
     signal = _load_signal(session, tenant_id, signal_id)

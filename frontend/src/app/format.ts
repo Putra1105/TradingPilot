@@ -99,6 +99,10 @@ export function poll(fn: () => void, intervalMs: number): void {
 }
 
 export const REJECT_REASONS: Record<string, string> = {
+  LIVE_NOT_READY: 'Mode Real belum siap',
+  LIVE_MARGIN_CAP: 'Margin di atas batas Real',
+  DAILY_LOSS_LIMIT: 'Batas rugi harian Real tercapai',
+  MAX_OPEN_POSITIONS: 'Batas posisi Real terbuka',
   DUPLICATE_CONTENT: 'Sinyal duplikat',
   STALE_SIGNAL: 'Sinyal terlalu lama',
   LEVERAGE_EXCEEDED: 'Leverage di atas batas',
@@ -141,6 +145,7 @@ export const CLOSE_REASONS: Record<string, string> = {
   STOP_LOSS: 'Stop loss',
   LIQUIDATION: 'Likuidasi',
   BREAKEVEN: 'Breakeven',
+  MANUAL_CLOSE: 'Ditutup manual',
 };
 
 export function closeReason(code: string | null | undefined): string {

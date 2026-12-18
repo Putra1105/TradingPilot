@@ -38,7 +38,7 @@ import { PositionDetailView } from './position-detail';
             <tbody>
               @for (p of positions(); track p.id) {
                 <tr class="clickable" [class.selected]="selected() === p.id" (click)="toggle(p.id)">
-                  <td><strong>{{ p.symbol }}</strong> <span class="muted small">{{ p.leverage }}x</span></td>
+                  <td><strong>{{ p.symbol }}</strong> <span class="muted small">{{ p.leverage }}x</span>@if (p.is_live) { <span class="badge bad" title="Posisi uang asli (mode Real)">REAL</span> }</td>
                   <td class="small group">{{ p.source_name ?? '–' }}</td>
                   <td><span class="badge" [class.long]="p.side === 'LONG'" [class.short]="p.side === 'SHORT'">{{ p.side }}</span></td>
                   <td class="num" [class]="pnlClass(p.unrealized_pnl)">

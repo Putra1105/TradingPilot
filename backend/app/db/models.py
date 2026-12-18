@@ -174,6 +174,14 @@ class TenantSettings(TimestampMixin, Base):
     default_stop_loss_pct: Mapped[Decimal] = mapped_column(DecimalType(), default=Decimal("5"))
     # On: once TP1 fills, the stop of the rest of the position moves to the entry price.
     move_stop_to_entry_after_tp1: Mapped[bool] = mapped_column(Boolean, default=False)
+    # PAPER, TESTNET or REAL. REAL is set only through services/trading_mode.py (ADR 0008).
+    execution_mode: Mapped[str] = mapped_column(String(8), default="PAPER")
+    # REAL-mode guards. A new real entry is refused when it would break one of them.
+    live_max_margin_usdt: Mapped[Decimal] = mapped_column(DecimalType(), default=Decimal("10"))
+    live_daily_loss_limit_usdt: Mapped[Decimal] = mapped_column(
+        DecimalType(), default=Decimal("20")
+    )
+    live_max_open_positions: Mapped[int] = mapped_column(Integer, default=3)
 
 
 class Position(TimestampMixin, Base):
@@ -201,6 +209,8 @@ class Position(TimestampMixin, Base):
     # Copied from the tenant settings when the position opens, so a later settings change
     # never alters an open trade.
     move_stop_to_entry_after_tp1: Mapped[bool] = mapped_column(Boolean, default=False)
+    # True when the entry was a real-money order (REAL mode). Kept out of the paper account.
+    is_live: Mapped[bool] = mapped_column(Boolean, default=False)
     take_profits: Mapped[list[str]] = mapped_column(JsonType)
     take_profits_hit: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[str] = mapped_column(String(16))
@@ -210,6 +220,18 @@ class Position(TimestampMixin, Base):
     last_mark_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class DashboardLogin(TimestampMixin, Base):
+    """The dashboard password of a tenant (scrypt hash). Set from the server CLI only."""
+
+    __tablename__ = "dashboard_logins"
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True
+    )
+    password_hash: Mapped[str] = mapped_column(String(255))
+    password_set_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class ExchangeCredential(TimestampMixin, Base):

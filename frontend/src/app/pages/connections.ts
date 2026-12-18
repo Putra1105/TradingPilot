@@ -21,7 +21,7 @@ const LISTENER_LABELS: Record<string, string> = {
     <div class="page-head">
       <div>
         <h1>Koneksi</h1>
-        <div class="muted">Sambungkan akun Telegram (sumber sinyal) dan API Binance (baca saldo).</div>
+        <div class="muted">Sambungkan akun Telegram (sumber sinyal) dan API Binance (saldo; order hanya di mode Real).</div>
       </div>
     </div>
 
@@ -173,9 +173,10 @@ const LISTENER_LABELS: Record<string, string> = {
       <section class="card">
         <h2>Binance USD-M Futures</h2>
         <div class="notice info small">
-          🔒 <strong>Hanya baca.</strong> API key dipakai untuk melihat saldo dan posisi asli Anda.
-          TradePilot tetap <strong>paper trading</strong>: tidak ada order sungguhan yang dikirim, dan
-          live trading terkunci di server.
+          🔒 API key dipakai untuk melihat saldo dan posisi asli Anda. Di mode <strong>Paper</strong>
+          dan <strong>Testnet</strong> tidak ada order yang dikirim dengan key ini. Hanya kalau Anda
+          menyalakan mode <strong>Real</strong> di Pengaturan, key ini dipakai untuk membuka dan menutup
+          posisi uang asli (butuh izin Futures, tanpa Withdraw).
         </div>
         @if (bnMsg(); as m) {
           <div class="notice" [class.success]="m.ok" [class.error]="!m.ok">{{ m.text }}</div>
@@ -247,7 +248,7 @@ const LISTENER_LABELS: Record<string, string> = {
               <li>Di Binance buka <strong>Profil → API Management → Create API</strong> (pilih
                 <em>System generated</em>).</li>
               <li>Izin: centang <strong>Enable Reading</strong>. <strong>Jangan</strong> aktifkan
-                <em>Enable Withdrawals</em>. <em>Enable Futures</em> boleh dinyalakan nanti kalau live trading dibuka.</li>
+                <em>Enable Withdrawals</em>. Centang <em>Enable Futures</em> hanya kalau Anda akan memakai mode Real.</li>
               <li>Sebaiknya batasi akses ke <strong>IP server</strong> (IP publik VPS Anda).</li>
               <li>Salin API Key dan Secret Key ke sini. Secret hanya ditampilkan sekali oleh Binance.</li>
             </ol>

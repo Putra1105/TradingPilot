@@ -1,12 +1,13 @@
-"""Per-tenant risk settings and the paper account (balance, margin in use)."""
+"""Per-tenant risk settings and the trading account: paper (simulated balance) or REAL
+(the Binance futures balance, read by the caller and passed in)."""
 
 import uuid
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -28,7 +29,24 @@ EDITABLE_FIELDS = (
     "default_stop_loss_enabled",
     "default_stop_loss_pct",
     "move_stop_to_entry_after_tp1",
+    "live_max_margin_usdt",
+    "live_daily_loss_limit_usdt",
+    "live_max_open_positions",
 )
+
+MODES = ("PAPER", "TESTNET", "REAL")
+
+
+@dataclass(frozen=True, slots=True)
+class LiveGuard:
+    """REAL-mode limits, checked before every real entry (services/execution.py)."""
+
+    max_margin_usdt: Decimal
+    daily_loss_limit_usdt: Decimal
+    max_open_positions: int
+    # Realized PnL of real positions today (UTC), negative when losing.
+    realized_today: Decimal
+    open_positions: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +59,9 @@ class TradingContext:
     max_signal_age: timedelta
     # None: signals without a stop loss are rejected.
     default_stop_loss_pct: Decimal | None = None
+    # PAPER, TESTNET or REAL. live_guard is set (and required) in REAL only.
+    mode: str = "PAPER"
+    live_guard: LiveGuard | None = None
 
 
 def get_or_create_settings(
@@ -63,6 +84,10 @@ def get_or_create_settings(
             default_stop_loss_enabled=defaults.default_stop_loss_enabled,
             default_stop_loss_pct=defaults.default_stop_loss_pct,
             move_stop_to_entry_after_tp1=defaults.move_stop_to_entry_after_tp1,
+            execution_mode=defaults.execution_mode,
+            live_max_margin_usdt=Decimal("10"),
+            live_daily_loss_limit_usdt=Decimal("20"),
+            live_max_open_positions=3,
         )
         session.add(row)
         session.flush()
@@ -110,19 +135,39 @@ def risk_limits(row: TenantSettings, *, paper: bool = True) -> RiskLimits:
     )
 
 
-def realized_pnl_total(session: Session, tenant_id: uuid.UUID) -> Decimal:
-    values = session.scalars(select(Position.realized_pnl).where(Position.tenant_id == tenant_id))
+def realized_pnl_total(session: Session, tenant_id: uuid.UUID, *, live: bool = False) -> Decimal:
+    """Realized PnL of the paper account (default) or of real-money positions."""
+    values = session.scalars(
+        select(Position.realized_pnl).where(
+            Position.tenant_id == tenant_id, Position.is_live.is_(live)
+        )
+    )
     return sum(values, Decimal(0))
 
 
-def open_positions(session: Session, tenant_id: uuid.UUID) -> list[Position]:
+def open_positions(session: Session, tenant_id: uuid.UUID, *, live: bool = False) -> list[Position]:
     return list(
         session.scalars(
             select(Position).where(
-                Position.tenant_id == tenant_id, Position.status == PositionStatus.OPEN
+                Position.tenant_id == tenant_id,
+                Position.status == PositionStatus.OPEN,
+                Position.is_live.is_(live),
             )
         )
     )
+
+
+def live_realized_today(session: Session, tenant_id: uuid.UUID, now: datetime) -> Decimal:
+    """Realized PnL of real positions closed today (UTC) or still open (their TP fills)."""
+    day_start = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    values = session.scalars(
+        select(Position.realized_pnl).where(
+            Position.tenant_id == tenant_id,
+            Position.is_live.is_(True),
+            or_(Position.status == PositionStatus.OPEN, Position.closed_at >= day_start),
+        )
+    )
+    return sum(values, Decimal(0))
 
 
 def margin_in_use(positions: list[Position]) -> Decimal:
@@ -130,13 +175,50 @@ def margin_in_use(positions: list[Position]) -> Decimal:
 
 
 def load_trading_context(
-    session: Session, tenant_id: uuid.UUID, defaults: Settings
+    session: Session,
+    tenant_id: uuid.UUID,
+    defaults: Settings,
+    *,
+    live_balance: Decimal | None = None,
+    live_available: Decimal | None = None,
+    now: datetime | None = None,
+    force_paper: bool = False,
 ) -> TradingContext:
+    """Sizing context of the tenant's current mode.
+
+    REAL: risk limits always on, the balance and free margin are Binance's (live_balance /
+    live_available, read by the caller), and the REAL guards are attached. Without a live
+    balance a REAL context has none, and services/execution.py refuses to place an order.
+    """
     row = get_or_create_settings(session, tenant_id, defaults)
-    paper = defaults.paper_trading_enabled and not defaults.live_trading_enabled
-    limits = risk_limits(row, paper=paper)
+    mode = row.execution_mode if row.execution_mode in MODES else "PAPER"
+    if force_paper:
+        # REAL is chosen but not usable right now: validate the signal on the paper account
+        # so it is recorded; execution then refuses it (LIVE_NOT_READY).
+        mode = "PAPER"
     max_age = timedelta(seconds=row.max_signal_age_seconds)
     default_stop = row.default_stop_loss_pct if row.default_stop_loss_enabled else None
+    if mode == "REAL":
+        limits = risk_limits(row, paper=False)
+        guard = None
+        if live_balance is not None:
+            guard = LiveGuard(
+                max_margin_usdt=row.live_max_margin_usdt,
+                daily_loss_limit_usdt=row.live_daily_loss_limit_usdt,
+                max_open_positions=row.live_max_open_positions,
+                realized_today=live_realized_today(session, tenant_id, now or datetime.now(UTC)),
+                open_positions=len(open_positions(session, tenant_id, live=True)),
+            )
+        return TradingContext(
+            limits=limits,
+            balance=live_balance if live_balance is not None else Decimal(0),
+            available_margin=live_available if live_available is not None else Decimal(0),
+            max_signal_age=max_age,
+            default_stop_loss_pct=default_stop,
+            mode=mode,
+            live_guard=guard,
+        )
+    limits = risk_limits(row, paper=True)
     if not limits.enforce:
         return TradingContext(
             limits=limits,
@@ -144,6 +226,7 @@ def load_trading_context(
             available_margin=None,
             max_signal_age=max_age,
             default_stop_loss_pct=default_stop,
+            mode=mode,
         )
     balance = row.paper_starting_balance + realized_pnl_total(session, tenant_id)
     return TradingContext(
@@ -152,4 +235,5 @@ def load_trading_context(
         available_margin=balance - margin_in_use(open_positions(session, tenant_id)),
         max_signal_age=max_age,
         default_stop_loss_pct=default_stop,
+        mode=mode,
     )

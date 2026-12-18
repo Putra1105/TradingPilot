@@ -15,9 +15,11 @@ def test_defaults_are_paper_only() -> None:
     assert isinstance(settings.risk_per_trade_pct, Decimal)
 
 
-def test_live_trading_is_refused() -> None:
-    with pytest.raises(ValidationError, match="LIVE_TRADING_ENABLED"):
-        Settings(_env_file=None, live_trading_enabled=True)
+def test_live_trading_is_only_a_server_permission() -> None:
+    # LIVE_TRADING_ENABLED lets the dashboard offer REAL mode (ADR 0008); paper stays on.
+    settings = Settings(_env_file=None, live_trading_enabled=True)
+    assert settings.live_trading_enabled is True
+    assert settings.paper_trading_enabled is True
 
 
 def test_paper_trading_cannot_be_disabled() -> None:
@@ -25,10 +27,9 @@ def test_paper_trading_cannot_be_disabled() -> None:
         Settings(_env_file=None, paper_trading_enabled=False)
 
 
-def test_live_trading_refused_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_live_permission_read_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LIVE_TRADING_ENABLED", "true")
-    with pytest.raises(ValidationError):
-        Settings(_env_file=None)
+    assert Settings(_env_file=None).live_trading_enabled is True
 
 
 def test_default_leverage_cannot_exceed_max() -> None:
@@ -56,7 +57,10 @@ def test_factory_returns_paper_adapter() -> None:
     assert adapter.is_live is False
 
 
-def test_factory_refuses_live_even_if_validation_bypassed() -> None:
-    unsafe = Settings.model_construct(live_trading_enabled=True, paper_trading_enabled=True)
+def test_factory_never_builds_a_live_adapter() -> None:
+    # REAL is per tenant (services/trading_mode.py); the server default never is.
+    adapter = get_exchange_adapter(Settings(_env_file=None, live_trading_enabled=True))
+    assert adapter.is_live is False
+    unsafe = Settings.model_construct(live_trading_enabled=True, paper_trading_enabled=False)
     with pytest.raises(LiveTradingForbidden):
         get_exchange_adapter(unsafe)

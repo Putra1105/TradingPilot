@@ -20,6 +20,7 @@ from app.db.models import Order, Position, Tenant
 from app.domain.enums import OrderStatus, OrderType, PositionStatus, Side
 from app.exchange.base import ExchangeError, ExchangeUnavailable, OrderRequest
 from app.exchange.binance_testnet import (
+    BinanceLiveAdapter,
     BinanceTestnetAdapter,
     SymbolFilters,
     plan_take_profits,
@@ -202,14 +203,13 @@ def test_testnet_mode_refuses_mainnet_host() -> None:
         )
 
 
-def test_testnet_mode_still_refuses_live() -> None:
-    with pytest.raises(ValidationError, match="LIVE_TRADING_ENABLED"):
+def test_testnet_keys_still_need_a_testnet_host() -> None:
+    with pytest.raises(ValidationError, match="testnet host"):
         Settings(
             _env_file=None,
-            execution_mode="TESTNET",
+            binance_testnet_base_url="https://fapi.binance.com",
             binance_testnet_api_key="k",
             binance_testnet_api_secret="s",
-            live_trading_enabled=True,
         )
 
 
@@ -230,8 +230,23 @@ def test_factory_builds_testnet_adapter() -> None:
     "url", ["https://fapi.binance.com", "http://demo-fapi.binance.com", "https://evil.example"]
 )
 def test_adapter_refuses_non_testnet_host(url: str) -> None:
-    with pytest.raises(ExchangeError, match="non-testnet"):
+    with pytest.raises(ExchangeError, match="refusing Binance host"):
         BinanceTestnetAdapter("k", "s", url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["https://demo-fapi.binance.com", "http://fapi.binance.com", "https://evil.example"],
+)
+def test_live_adapter_refuses_other_hosts(url: str) -> None:
+    with pytest.raises(ExchangeError, match="refusing Binance host"):
+        BinanceLiveAdapter("k", "s", url)
+
+
+def test_live_adapter_is_live_on_mainnet() -> None:
+    adapter = BinanceLiveAdapter("k", "s")
+    assert adapter.is_live is True and adapter.name == "binance-live"
+    adapter.close()
 
 
 # ---- entry orders -------------------------------------------------------------------

@@ -67,8 +67,7 @@ def permission_warnings(permissions: dict[str, Any] | None) -> list[str]:
         warnings.append("Izin trading Spot & Margin aktif padahal tidak dipakai.")
     if not permissions.get("futures"):
         warnings.append(
-            "Izin Futures belum aktif. Tidak perlu untuk membaca saldo, tapi dibutuhkan kalau "
-            "live trading dibuka nanti."
+            "Izin Futures belum aktif. Tidak perlu untuk membaca saldo, tapi wajib untuk mode Real."
         )
     return warnings
 
