@@ -89,6 +89,23 @@ Leverage: 10x
 Also accepted: an entry such as `Add more around $2` or `Entry around 2`, and targets listed
 one per line under a bare `Target` heading.
 
+The "ZONE" layout is read too:
+
+```
+#ETH/USDT
+#LONG
+ZONE: 1455.17 - 1411.51
+LEVERAGE: ISOLATED 10X - 75X
+TARGETS:
+1) 1463.52
+2) 1493.92
+STOPLOSS: 1363.49
+```
+
+`ZONE`, `BUY ZONE` or `SELL ZONE` is the entry zone. Numbered targets (`1)`, `1.` or `1 -`)
+must run 1, 2, 3... in order, otherwise the signal is rejected. A leverage range such as
+`10X - 75X` uses its lowest value, and `MAX_LEVERAGE` still caps it.
+
 ## Run on a Linux VPS (no Docker)
 
 Supported: Ubuntu 22.04 / 24.04 or newer, Debian 12 / 13, amd64 or arm64, with at least

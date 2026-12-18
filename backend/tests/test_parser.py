@@ -203,3 +203,65 @@ def test_target_list_ends_at_the_next_text_line() -> None:
     signal = parse_signal(text)
     assert signal.take_profits == (Decimal("110"), Decimal("120"))
     assert signal.stop_loss == Decimal("95")
+
+
+# Real format from a VIP group: "ZONE", numbered targets under "TARGETS:", leverage range.
+ZONE_NUMBERED_TARGETS = """#ETH/USDT
+
+#LONG
+
+ZONE: 1455.17 - 1411.51
+LEVERAGE: ISOLATED 10X - 75X
+TARGETS:
+1) 1463.52
+2) 1493.92
+3) 1524.32
+4) 1554.72
+
+STOPLOSS: 1363.49
+"""
+
+
+def test_parses_zone_numbered_targets_and_leverage_range() -> None:
+    signal = parse_signal(ZONE_NUMBERED_TARGETS)
+    assert signal.symbol == "ETHUSDT"
+    assert signal.side is Side.LONG
+    assert signal.entry_low == Decimal("1411.51")
+    assert signal.entry_high == Decimal("1455.17")
+    assert signal.stop_loss == Decimal("1363.49")
+    assert signal.take_profits == (
+        Decimal("1463.52"),
+        Decimal("1493.92"),
+        Decimal("1524.32"),
+        Decimal("1554.72"),
+    )
+    # A leverage range uses its lowest value.
+    assert signal.leverage == 10
+    assert signal.stop_loss_is_default is False
+
+
+def test_leverage_range_written_with_x_prefix() -> None:
+    text = ZONE_NUMBERED_TARGETS.replace("ISOLATED 10X - 75X", "CROSS X20 - X50")
+    assert parse_signal(text).leverage == 20
+
+
+def test_numbered_targets_out_of_order_are_rejected() -> None:
+    text = ZONE_NUMBERED_TARGETS.replace("2) 1493.92", "3) 1493.92")
+    with pytest.raises(SignalParseError) as exc:
+        parse_signal(text)
+    assert exc.value.code == "AMBIGUOUS_TAKE_PROFIT"
+
+
+def test_leverage_range_plus_other_leverage_is_ambiguous() -> None:
+    text = ZONE_NUMBERED_TARGETS + "\nCross 25x"
+    with pytest.raises(SignalParseError) as exc:
+        parse_signal(text)
+    assert exc.value.code == "AMBIGUOUS_LEVERAGE"
+
+
+def test_short_buy_zone_variant() -> None:
+    text = "#SOL/USDT\n#SHORT\nSELL ZONE: 150 - 155\nTARGETS:\n1. 145\n2. 140\nSTOPLOSS: 160"
+    signal = parse_signal(text)
+    assert signal.side is Side.SHORT
+    assert (signal.entry_low, signal.entry_high) == (Decimal("150"), Decimal("155"))
+    assert signal.take_profits == (Decimal("145"), Decimal("140"))

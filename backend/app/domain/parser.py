@@ -39,7 +39,9 @@ _LONG_RE = re.compile(r"\b(?:LONG|BUY)\b")
 _SHORT_RE = re.compile(r"\b(?:SHORT|SELL)\b")
 
 _LINE_PREFIX_JUNK = re.compile(r"^[^A-Z0-9]+")
-_ENTRY_RE = re.compile(r"^(?:ENTRY(?:\s*(?:ZONE|PRICE|POINT))?|EP)\s*[:=\-]\s*(.*)$")
+_ENTRY_RE = re.compile(
+    r"^(?:ENTRY(?:\s*(?:ZONE|PRICE|POINT))?|EP|(?:(?:BUY|SELL|LONG|SHORT)\s+)?ZONE)\s*[:=\-]\s*(.*)$"
+)
 _STOP_RE = re.compile(r"^(?:SL|STOP[\s_-]*LOSS|STOP)\s*[:=\-]\s*(.*)$")
 _TP_RE = re.compile(r"^(?:TP|TAKE[\s_-]*PROFIT|TARGET)S?\s*\d{0,2}\s*[:=\-.)]\s*(.*)$")
 # "Entry around 2", "Add more around $2", "Buy near 2.1"
@@ -49,6 +51,8 @@ _ENTRY_AROUND_RE = re.compile(
 # A bare "Target" / "Targets" / "TP" heading: the prices follow, one per line.
 _TP_HEADING_RE = re.compile(r"^(?:TP|TAKE[\s_-]*PROFIT|TARGET)S?\s*[:=\-]?\s*$")
 _PRICE_ONLY_RE = re.compile(r"^\d+(?:\.\d+)?$")
+# A numbered item under the target heading: "1) 1463.52", "2. 1493.92", "3 - 1524.32".
+_NUMBERED_PRICE_RE = re.compile(r"^(\d{1,2})\s*[).:\-]\s*(\d+(?:\.\d+)?)$")
 _PRICE_STEP = Decimal("0.0000000001")
 HUNDRED = Decimal(100)
 
@@ -61,6 +65,10 @@ _MARGIN_MODE_LEVERAGE_RE = re.compile(
     r"\b(?:CROSS|ISOLATED)\s*\(?\s*(?:X\s*(\d+(?:\.\d+)?)\b|(\d+(?:\.\d+)?)\s*X\b)"
 )
 _LEVERAGE_KEYWORD_RE = re.compile(r"\b(?:LEVERAGE|LEV)\b")
+# "Leverage: Isolated 10x - 75x": a recommended range. The lowest value is used.
+_LEVERAGE_RANGE_RE = re.compile(
+    r"\b(?:LEVERAGE|LEV)\b[^\n]*?\bX?\s*(\d+)\s*X?\s*-\s*X?\s*(\d+)\s*X\b"
+)
 
 _NUMBER_RE = re.compile(r"(?<![\d.])\d+(?:\.\d+)?(?![\d.])")
 _PERCENT_RE = re.compile(r"\d+(?:\.\d+)?\s*%")
@@ -118,7 +126,12 @@ def _parse_side(text: str) -> Side:
 
 
 def _parse_leverage(text: str) -> int | None:
-    raw = {m.group(1) for m in _LEVERAGE_RE.finditer(text)}
+    raw: set[str] = set()
+    for m in _LEVERAGE_RANGE_RE.finditer(text):
+        raw.add(str(min(Decimal(m.group(1)), Decimal(m.group(2)))))
+    # Read the rest without the range, so its upper bound is never taken as a second value.
+    text = _LEVERAGE_RANGE_RE.sub(" ", text)
+    raw |= {m.group(1) for m in _LEVERAGE_RE.finditer(text)}
     raw |= {m.group(1) or m.group(2) for m in _MARGIN_MODE_LEVERAGE_RE.finditer(text)}
     if not raw:
         if _LEVERAGE_KEYWORD_RE.search(text):
@@ -166,6 +179,14 @@ def parse_signal(
                 continue
             if _PRICE_ONLY_RE.match(line):
                 take_profits.extend(_numbers(line, "take profit"))
+                continue
+            if numbered := _NUMBERED_PRICE_RE.match(line):
+                # The item numbers must run 1, 2, 3... so a stray number is never a target.
+                if int(numbered.group(1)) != len(take_profits) + 1:
+                    raise SignalParseError(
+                        "AMBIGUOUS_TAKE_PROFIT", f"target list out of order at: {line}"
+                    )
+                take_profits.extend(_numbers(numbered.group(2), "take profit"))
                 continue
             in_target_list = False
         if (match := _ENTRY_RE.match(line)) or (match := _ENTRY_AROUND_RE.match(line)):
