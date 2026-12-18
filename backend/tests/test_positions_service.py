@@ -9,7 +9,7 @@ from app.db.models import Position, Tenant, TradeEvent
 from app.domain.enums import PositionStatus
 from app.exchange.market_data import MarketDataProvider
 from app.exchange.paper import PaperExchangeAdapter
-from app.services.account import load_trading_context
+from app.services.account import get_or_create_settings, load_trading_context
 from app.services.execution import execute_signal
 from app.services.ingestion import ingest_message
 from app.services.positions import apply_mark_price, monitor_open_positions
@@ -146,3 +146,48 @@ def test_positions_are_tenant_scoped(
     context = load_trading_context(session, other_tenant.id, DEFAULTS)
     assert context.available_margin == context.balance  # other tenant's margin is untouched
     assert uuid.UUID(str(other_tenant.id)) != tenant.id
+
+
+def test_breakeven_rule_moves_stop_and_closes_at_entry(session: Session, tenant: Tenant) -> None:
+    settings = get_or_create_settings(session, tenant.id, DEFAULTS)
+    settings.move_stop_to_entry_after_tp1 = True
+    session.commit()
+    position = _open_btc_long(session, tenant)
+    assert position.move_stop_to_entry_after_tp1 is True
+    assert position.initial_stop_loss == D("64000")
+
+    apply_mark_price(session, position, D("66100"))  # TP1
+    assert position.stop_loss == D("65250")
+    assert position.initial_stop_loss == D("64000")
+
+    [fill] = apply_mark_price(session, position, D("65200"))
+    assert fill.reason == "BREAKEVEN" and fill.pnl == 0
+    assert position.status == PositionStatus.CLOSED
+    assert position.close_reason == "BREAKEVEN"
+    assert position.realized_pnl == D("30")  # only the TP1 share
+    session.commit()
+
+    payloads = session.scalars(
+        select(TradeEvent.payload)
+        .where(TradeEvent.entity_id == position.id)
+        .order_by(TradeEvent.created_at)
+    ).all()
+    moved = [p for p in payloads if p and p.get("reason") == "STOP_MOVED"]
+    assert moved == [
+        {
+            "reason": "STOP_MOVED",
+            "from_stop": "64000",
+            "to_stop": "65250",
+            "note": "TP1 hit: stop moved to entry",
+        }
+    ]
+
+
+def test_settings_change_does_not_touch_open_positions(session: Session, tenant: Tenant) -> None:
+    position = _open_btc_long(session, tenant)
+    settings = get_or_create_settings(session, tenant.id, DEFAULTS)
+    settings.move_stop_to_entry_after_tp1 = True
+    session.commit()
+
+    apply_mark_price(session, position, D("66100"))  # TP1
+    assert position.stop_loss == D("64000")

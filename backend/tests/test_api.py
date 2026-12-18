@@ -44,7 +44,12 @@ def executed_signal_id(session: Session, tenant: Tenant) -> uuid.UUID:
 
 def test_health_reports_paper_mode(client: TestClient) -> None:
     body = client.get("/health").json()
-    assert body == {"status": "ok", "paper_trading_enabled": True, "live_trading_enabled": False}
+    assert body == {
+        "status": "ok",
+        "paper_trading_enabled": True,
+        "live_trading_enabled": False,
+        "execution_mode": "PAPER",
+    }
 
 
 def test_tenant_header_required(client: TestClient) -> None:

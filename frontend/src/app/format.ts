@@ -140,6 +140,7 @@ export const CLOSE_REASONS: Record<string, string> = {
   TAKE_PROFIT: 'Take profit',
   STOP_LOSS: 'Stop loss',
   LIQUIDATION: 'Likuidasi',
+  BREAKEVEN: 'Breakeven',
 };
 
 export function closeReason(code: string | null | undefined): string {

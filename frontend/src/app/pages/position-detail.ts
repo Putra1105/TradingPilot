@@ -22,7 +22,7 @@ import { PositionDetail, TradeEvent } from '../models';
               </li>
             }
           </ol>
-          <p class="muted small">SL {{ price(d.stop_loss) }}{{ d.stop_loss_is_default ? ' (SL default — sinyal tanpa SL)' : '' }} · ukuran awal {{ price(d.quantity) }}</p>
+          <p class="muted small">SL {{ price(d.stop_loss) }}{{ d.initial_stop_loss && d.initial_stop_loss !== d.stop_loss ? ' (awal ' + price(d.initial_stop_loss) + ', digeser ke entry)' : '' }}{{ d.stop_loss_is_default ? ' (SL default — sinyal tanpa SL)' : '' }} · ukuran awal {{ price(d.quantity) }}</p>
         </div>
         <div>
           <h3>Jejak audit</h3>
@@ -86,6 +86,12 @@ export class PositionDetailView {
     }
     if (reasonCode === 'STOP_LOSS') {
       return 'Stop loss kena';
+    }
+    if (reasonCode === 'BREAKEVEN') {
+      return 'Kena SL di entry (breakeven) · posisi ditutup';
+    }
+    if (reasonCode === 'STOP_MOVED') {
+      return `SL digeser ${this.price(this.asText(e.payload?.['from_stop']))} → ${this.price(this.asText(e.payload?.['to_stop']))} (TP1 kena)`;
     }
     if (reasonCode === 'TAKE_PROFIT') {
       const target = e.payload?.['target'];

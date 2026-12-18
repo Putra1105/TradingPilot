@@ -29,6 +29,7 @@ class SettingsOut(_ReadModel):
     fixed_margin_usdt: Money
     default_stop_loss_enabled: bool
     default_stop_loss_pct: Money
+    move_stop_to_entry_after_tp1: bool
     # Read-only: fixed by the environment and code, never editable from the dashboard.
     paper_trading_enabled: bool
     live_trading_enabled: bool
@@ -54,6 +55,7 @@ class SettingsUpdate(BaseModel):
     fixed_margin_usdt: Money | None = Field(default=None, gt=0, le=Decimal("1000000000"))
     default_stop_loss_enabled: bool | None = None
     default_stop_loss_pct: Money | None = Field(default=None, gt=0, lt=100)
+    move_stop_to_entry_after_tp1: bool | None = None
 
     @field_validator("allowed_symbols")
     @classmethod
@@ -79,6 +81,9 @@ class PositionOut(_ReadModel):
     remaining_quantity: Money
     leverage: int
     stop_loss: Money
+    # The stop it opened with; differs from stop_loss once the stop moved to the entry.
+    initial_stop_loss: Money | None = None
+    move_stop_to_entry_after_tp1: bool = False
     stop_loss_is_default: bool = False
     take_profits: list[Money]
     take_profits_hit: int
@@ -175,6 +180,7 @@ class SourcePerformanceOut(BaseModel):
     win_rate_pct: Money | None
     take_profit_closes: int
     stop_loss_closes: int
+    breakeven_closes: int
     liquidations: int
     realized_pnl: Money
     unrealized_pnl: Money

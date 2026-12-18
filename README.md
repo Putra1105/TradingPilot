@@ -233,6 +233,32 @@ Create the key with *Enable Reading* only, never *Enable Withdrawals*, and restr
 server's IP. The key is checked with Binance before it is saved; the page warns when
 withdrawals are enabled or the key has no IP restriction.
 
+## Binance testnet (fake funds)
+
+To test the real order flow without real money, set on the server (`sudo tradepilot config`):
+
+```
+EXECUTION_MODE=TESTNET
+BINANCE_TESTNET_API_KEY=...
+BINANCE_TESTNET_API_SECRET=...
+```
+
+Create the key on Binance's Futures demo trading (https://demo.binance.com). Then restart the
+worker and the monitor (`sudo systemctl restart tradepilot.target`). `/health` shows
+`execution_mode`.
+
+What changes:
+
+- The entry is a real LIMIT order on the testnet (ISOLATED, the signal's leverage), rounded
+  to the symbol's tick and lot size. An entry that has not filled after
+  `TESTNET_ENTRY_TIMEOUT_SECONDS` (1 hour) is cancelled.
+- Once it fills, the stop loss and every take profit are placed **on the exchange** (Algo
+  Order API), and the monitor reads their real fills back into the position.
+
+Only the testnet hosts are accepted (`demo-fapi.binance.com`, `testnet.binancefuture.com`);
+any other URL stops the app at startup. Real-money trading remains impossible. Details and
+limits are in `docs/adr/0007-binance-testnet-execution.md`.
+
 ## Credentials
 
 API keys, the Telegram API hash and the Telegram session entered on the dashboard are
@@ -270,4 +296,6 @@ dashboard is then at http://localhost:8080 on Windows too.
   dashboard is reachable only through an SSH tunnel, or behind nginx basic auth + HTTPS.
   This matters more now that the dashboard can log in to Telegram and hold API keys.
 - The Binance connection is read-only. Live order execution is not implemented and needs a
-  separate, explicitly approved change (ADR 0006).
+  separate, explicitly approved change (ADR 0006). Testnet execution (ADR 0007) is the step
+  before it: no fees or funding in its PnL, and about one poll interval (3 s) without a stop
+  on the exchange right after an entry fills.

@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.db.models import Order, Position, Signal
+from app.db.models import Order, Position, Signal, TenantSettings
 from app.domain.enums import OrderStatus, OrderType, PositionStatus, Side, SignalStatus
 from app.domain.risk import RiskViolation, build_trade_plan
 from app.domain.signals import ParsedSignal
@@ -175,6 +175,11 @@ def _create_pending_order(
     return order
 
 
+def _move_stop_to_entry(session: Session, tenant_id: uuid.UUID) -> bool:
+    row = session.get(TenantSettings, tenant_id)
+    return bool(row and row.move_stop_to_entry_after_tp1)
+
+
 def _open_position(session: Session, order: Order, now: datetime) -> Position:
     position = Position(
         id=uuid.uuid4(),
@@ -188,6 +193,8 @@ def _open_position(session: Session, order: Order, now: datetime) -> Position:
         remaining_quantity=order.filled_quantity,
         leverage=order.leverage,
         stop_loss=order.stop_loss,
+        initial_stop_loss=order.stop_loss,
+        move_stop_to_entry_after_tp1=_move_stop_to_entry(session, order.tenant_id),
         take_profits=list(order.take_profits),
         take_profits_hit=0,
         realized_pnl=Decimal(0),

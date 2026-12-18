@@ -1,4 +1,7 @@
-"""Apply mark prices to open paper positions: take-profit and stop-loss fills, PnL."""
+"""Apply mark prices to open paper positions: take-profit and stop-loss fills, PnL.
+
+Positions of an exchange adapter (testnet) only get their mark price recorded here; their
+fills come from the exchange itself (services/exchange_sync.py)."""
 
 import logging
 import uuid
@@ -8,9 +11,15 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.db.models import Position
+from app.db.models import Order, Position
 from app.domain.enums import PositionStatus, Side
-from app.domain.positions import CloseReason, Fill, PositionSnapshot, evaluate_mark_price
+from app.domain.positions import (
+    CloseReason,
+    Fill,
+    PositionSnapshot,
+    evaluate_mark_price,
+    stop_after_fills,
+)
 from app.exchange.market_data import MarketDataProvider
 from app.services.events import transition
 
@@ -27,10 +36,11 @@ def snapshot_of(position: Position) -> PositionSnapshot:
         take_profits=tuple(Decimal(tp) for tp in position.take_profits),
         take_profits_hit=position.take_profits_hit,
         leverage=position.leverage,
+        move_stop_to_entry_after_tp1=bool(position.move_stop_to_entry_after_tp1),
     )
 
 
-def _apply_fill(session: Session, position: Position, fill: Fill, now: datetime) -> None:
+def apply_fill(session: Session, position: Position, fill: Fill, now: datetime) -> None:
     position.remaining_quantity -= fill.quantity
     position.realized_pnl += fill.pnl
     if fill.target_index is not None:
@@ -56,18 +66,46 @@ def _apply_fill(session: Session, position: Position, fill: Fill, now: datetime)
 
 
 def apply_mark_price(
-    session: Session, position: Position, mark: Decimal, now: datetime | None = None
+    session: Session,
+    position: Position,
+    mark: Decimal,
+    now: datetime | None = None,
+    *,
+    simulate: bool = True,
 ) -> list[Fill]:
-    """Record the mark price and any fills it triggers. The caller commits."""
+    """Record the mark price and any fills it triggers. The caller commits.
+
+    simulate=False only records the price (the exchange reports the fills)."""
     now = now or datetime.now(UTC)
     position.last_mark_price = mark
     position.last_mark_at = now
-    if position.status != PositionStatus.OPEN:
+    if position.status != PositionStatus.OPEN or not simulate:
         return []
-    fills = evaluate_mark_price(snapshot_of(position), mark)
+    snapshot = snapshot_of(position)
+    fills = evaluate_mark_price(snapshot, mark)
     for fill in fills:
-        _apply_fill(session, position, fill, now)
+        apply_fill(session, position, fill, now)
+    new_stop = stop_after_fills(snapshot, fills)
+    if new_stop is not None:
+        move_stop(session, position, new_stop, "TP1 hit: stop moved to entry")
     return fills
+
+
+def move_stop(session: Session, position: Position, new_stop: Decimal, why: str) -> None:
+    """Change the stop of an open position and record it as a trade event."""
+    old = position.stop_loss
+    position.stop_loss = new_stop
+    transition(
+        session,
+        position,
+        PositionStatus.OPEN,
+        {
+            "reason": "STOP_MOVED",
+            "from_stop": str(old),
+            "to_stop": str(new_stop),
+            "note": why,
+        },
+    )
 
 
 def monitor_open_positions(
@@ -76,23 +114,29 @@ def monitor_open_positions(
     """One pass over every open position (all tenants). Returns the number of fills."""
     with session_factory() as session:
         rows = session.execute(
-            select(Position.id, Position.symbol).where(Position.status == PositionStatus.OPEN)
+            select(Position.id, Position.symbol, Order.exchange)
+            .join(Order, Order.id == Position.order_id)
+            .where(Position.status == PositionStatus.OPEN)
         ).all()
     if not rows:
         return 0
 
-    prices = market_data.mark_prices({symbol for _, symbol in rows})
+    prices = market_data.mark_prices({symbol for _, symbol, _ in rows})
     fills = 0
-    for position_id, symbol in rows:
+    for position_id, symbol, exchange in rows:
         mark = prices.get(symbol)
         if mark is None:
             continue
-        fills += _update_one(session_factory, position_id, mark)
+        fills += _update_one(session_factory, position_id, mark, simulate=exchange == "paper")
     return fills
 
 
 def _update_one(
-    session_factory: sessionmaker[Session], position_id: uuid.UUID, mark: Decimal
+    session_factory: sessionmaker[Session],
+    position_id: uuid.UUID,
+    mark: Decimal,
+    *,
+    simulate: bool = True,
 ) -> int:
     with session_factory() as session:
         position = session.scalar(
@@ -100,7 +144,7 @@ def _update_one(
         )
         if position is None:
             return 0
-        fills = apply_mark_price(session, position, mark)
+        fills = apply_mark_price(session, position, mark, simulate=simulate)
         session.commit()
     for fill in fills:
         logger.info(

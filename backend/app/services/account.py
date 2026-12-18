@@ -27,6 +27,7 @@ EDITABLE_FIELDS = (
     "fixed_margin_usdt",
     "default_stop_loss_enabled",
     "default_stop_loss_pct",
+    "move_stop_to_entry_after_tp1",
 )
 
 
@@ -61,6 +62,7 @@ def get_or_create_settings(
             fixed_margin_usdt=defaults.fixed_margin_usdt,
             default_stop_loss_enabled=defaults.default_stop_loss_enabled,
             default_stop_loss_pct=defaults.default_stop_loss_pct,
+            move_stop_to_entry_after_tp1=defaults.move_stop_to_entry_after_tp1,
         )
         session.add(row)
         session.flush()

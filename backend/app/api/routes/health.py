@@ -12,4 +12,5 @@ def health() -> dict[str, object]:
         "status": "ok",
         "paper_trading_enabled": settings.paper_trading_enabled,
         "live_trading_enabled": settings.live_trading_enabled,
+        "execution_mode": settings.execution_mode,
     }

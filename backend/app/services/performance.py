@@ -39,7 +39,8 @@ R_STEP = Decimal("0.01")
 
 
 def initial_risk(position: Position) -> Decimal:
-    return position.quantity * abs(position.entry_price - position.stop_loss)
+    stop = position.initial_stop_loss or position.stop_loss
+    return position.quantity * abs(position.entry_price - stop)
 
 
 def r_multiple(position: Position) -> Decimal | None:
@@ -68,6 +69,7 @@ class SourceStats:
     losses: int = 0
     take_profit_closes: int = 0
     stop_loss_closes: int = 0
+    breakeven_closes: int = 0
     liquidations: int = 0
     realized_pnl: Decimal = Decimal(0)
     unrealized_pnl: Decimal = Decimal(0)
@@ -102,6 +104,7 @@ class SourceStats:
             "win_rate_pct": pnl_pct(Decimal(self.wins), Decimal(decided)) if decided else None,
             "take_profit_closes": self.take_profit_closes,
             "stop_loss_closes": self.stop_loss_closes,
+            "breakeven_closes": self.breakeven_closes,
             "liquidations": self.liquidations,
             "realized_pnl": self.realized_pnl,
             "unrealized_pnl": self.unrealized_pnl,
@@ -167,6 +170,8 @@ def source_performance(session: Session, tenant_id: uuid.UUID) -> list[dict]:
             stats.take_profit_closes += 1
         elif position.close_reason == "STOP_LOSS":
             stats.stop_loss_closes += 1
+        elif position.close_reason == "BREAKEVEN":
+            stats.breakeven_closes += 1
         elif position.close_reason == "LIQUIDATION":
             stats.liquidations += 1
         roe = pnl_pct(

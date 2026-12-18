@@ -119,6 +119,19 @@ import { FieldName, Warning, fieldErrors, riskWarnings } from '../risk-warnings'
           </label>
         }
 
+        <h3 class="sub">Setelah TP1 kena</h3>
+        <label class="toggle">
+          <input type="checkbox" formControlName="move_stop_to_entry_after_tp1" />
+          <span>
+            <strong>Geser SL ke entry (breakeven)</strong><br />
+            <span class="small muted">
+              Begitu TP1 kena, SL sisa posisi dipindah ke harga entry. Kalau harga lalu balik,
+              sisa posisi ditutup tanpa rugi ("Breakeven") dan untung TP1 tetap aman. Berlaku untuk
+              posisi yang dibuka setelah ini disimpan; posisi yang sudah jalan tidak berubah.
+            </span>
+          </span>
+        </label>
+
         <div class="fields">
           @for (f of fields; track f.name) {
             <label class="field" [class.wide]="f.name === 'allowed_symbols'">
@@ -279,6 +292,7 @@ export class Settings {
     fixed_margin_usdt: ['10'],
     default_stop_loss_enabled: [false],
     default_stop_loss_pct: ['5'],
+    move_stop_to_entry_after_tp1: [false],
   });
 
   private readonly values = toSignal(
@@ -353,6 +367,7 @@ export class Settings {
     fixed_margin_usdt: 'Margin per trade',
     default_stop_loss_enabled: 'SL default',
     default_stop_loss_pct: 'Jarak SL default %',
+    move_stop_to_entry_after_tp1: 'SL ke entry setelah TP1',
   };
 
   constructor() {
@@ -417,6 +432,7 @@ export class Settings {
       ...(v.default_stop_loss_enabled
         ? { default_stop_loss_pct: String(v.default_stop_loss_pct).trim() }
         : {}),
+      move_stop_to_entry_after_tp1: v.move_stop_to_entry_after_tp1,
     };
     this.saving.set(true);
     this.api.updateSettings(changes).subscribe({
@@ -510,6 +526,7 @@ export class Settings {
       fixed_margin_usdt: trimZeros(s.fixed_margin_usdt),
       default_stop_loss_enabled: s.default_stop_loss_enabled,
       default_stop_loss_pct: trimZeros(s.default_stop_loss_pct),
+      move_stop_to_entry_after_tp1: s.move_stop_to_entry_after_tp1,
     });
   }
 

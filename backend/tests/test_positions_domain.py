@@ -9,6 +9,7 @@ from app.domain.positions import (
     PositionSnapshot,
     evaluate_mark_price,
     split_quantity,
+    stop_after_fills,
     unrealized_pnl,
 )
 
@@ -117,3 +118,44 @@ def test_short_liquidation_and_safe_leverage() -> None:
     # At 10x the stop (5%) is inside the ~9.5% liquidation distance: a normal stop loss.
     [fill] = evaluate_mark_price(replace(LONG, leverage=10), D("94"))
     assert fill.reason is CloseReason.STOP_LOSS
+
+
+BREAKEVEN_LONG = replace(LONG, move_stop_to_entry_after_tp1=True)
+
+
+def test_breakeven_moves_stop_to_entry_after_tp1() -> None:
+    fills = evaluate_mark_price(BREAKEVEN_LONG, D("106"))
+    assert [f.target_index for f in fills] == [0]
+    assert stop_after_fills(BREAKEVEN_LONG, fills) == D("100")
+
+
+def test_breakeven_off_or_no_target_keeps_the_stop() -> None:
+    assert stop_after_fills(LONG, evaluate_mark_price(LONG, D("106"))) is None
+    assert stop_after_fills(BREAKEVEN_LONG, evaluate_mark_price(BREAKEVEN_LONG, D("101"))) is None
+    # Already at the entry: nothing to move.
+    moved = replace(
+        BREAKEVEN_LONG, stop_loss=D("100"), take_profits_hit=1, remaining_quantity=D("5")
+    )
+    assert stop_after_fills(moved, evaluate_mark_price(moved, D("106"))) is None
+
+
+def test_breakeven_not_moved_when_every_target_fills_at_once() -> None:
+    fills = evaluate_mark_price(BREAKEVEN_LONG, D("111"))
+    assert len(fills) == 2
+    assert stop_after_fills(BREAKEVEN_LONG, fills) is None
+
+
+def test_stop_at_entry_after_tp1_closes_as_breakeven() -> None:
+    long_moved = replace(LONG, stop_loss=D("100"), take_profits_hit=1, remaining_quantity=D("5"))
+    [fill] = evaluate_mark_price(long_moved, D("99"))
+    assert fill.reason is CloseReason.BREAKEVEN and fill.pnl == 0
+
+    short_moved = replace(SHORT, stop_loss=D("100"), take_profits_hit=1, remaining_quantity=D("5"))
+    [fill] = evaluate_mark_price(short_moved, D("101"))
+    assert fill.reason is CloseReason.BREAKEVEN and fill.pnl == 0
+
+
+def test_short_breakeven_moves_stop_down_to_entry() -> None:
+    short = replace(SHORT, move_stop_to_entry_after_tp1=True)
+    fills = evaluate_mark_price(short, D("94"))
+    assert stop_after_fills(short, fills) == D("100")

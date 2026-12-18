@@ -361,3 +361,15 @@ def test_default_stop_loss_setting(client: TestClient, tenant: Tenant) -> None:
     assert D(saved["default_stop_loss_pct"]) == D("3")
     for bad in ({"default_stop_loss_pct": "0"}, {"default_stop_loss_pct": "100"}):
         assert client.put("/api/v1/settings", headers=headers, json=bad).status_code == 422
+
+
+def test_move_stop_to_entry_setting(client: TestClient, tenant: Tenant) -> None:
+    headers = _headers(tenant)
+    default = client.get("/api/v1/settings", headers=headers).json()
+    assert default["move_stop_to_entry_after_tp1"] is False
+    saved = client.put(
+        "/api/v1/settings", headers=headers, json={"move_stop_to_entry_after_tp1": True}
+    ).json()
+    assert saved["move_stop_to_entry_after_tp1"] is True
+    bad = {"move_stop_to_entry_after_tp1": "maybe"}
+    assert client.put("/api/v1/settings", headers=headers, json=bad).status_code == 422

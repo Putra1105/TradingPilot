@@ -53,6 +53,8 @@ export interface Position {
   remaining_quantity: Decimal;
   leverage: number;
   stop_loss: Decimal;
+  initial_stop_loss: Decimal | null;
+  move_stop_to_entry_after_tp1: boolean;
   stop_loss_is_default: boolean;
   take_profits: Decimal[];
   take_profits_hit: number;
@@ -123,6 +125,7 @@ export interface TradingSettings {
   fixed_margin_usdt: Decimal;
   default_stop_loss_enabled: boolean;
   default_stop_loss_pct: Decimal;
+  move_stop_to_entry_after_tp1: boolean;
   paper_trading_enabled: boolean;
   live_trading_enabled: boolean;
   updated_at: string;
@@ -143,6 +146,7 @@ export type SettingsUpdate = Partial<
     | 'fixed_margin_usdt'
     | 'default_stop_loss_enabled'
     | 'default_stop_loss_pct'
+    | 'move_stop_to_entry_after_tp1'
   >
 >;
 
@@ -166,6 +170,7 @@ export interface SourcePerformance {
   win_rate_pct: Decimal | null;
   take_profit_closes: number;
   stop_loss_closes: number;
+  breakeven_closes: number;
   liquidations: number;
   realized_pnl: Decimal;
   unrealized_pnl: Decimal;

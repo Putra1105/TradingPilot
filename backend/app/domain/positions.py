@@ -3,6 +3,9 @@
 Take-profit policy: the position is split equally across all targets (the last target takes
 any rounding remainder). Each target hit closes its share; a stop-loss closes everything that
 is left. Fills are assumed at the level price itself (no slippage, no fees): see ADR 0003.
+
+Optional breakeven rule: once TP1 fills, the stop of the rest moves to the entry price. A
+stop hit at the entry then closes as BREAKEVEN instead of STOP_LOSS.
 """
 
 from dataclasses import dataclass
@@ -17,6 +20,7 @@ class CloseReason(StrEnum):
     TAKE_PROFIT = "TAKE_PROFIT"
     STOP_LOSS = "STOP_LOSS"
     LIQUIDATION = "LIQUIDATION"
+    BREAKEVEN = "BREAKEVEN"
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,6 +33,7 @@ class PositionSnapshot:
     take_profits: tuple[Decimal, ...]
     take_profits_hit: int
     leverage: int = 1
+    move_stop_to_entry_after_tp1: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,9 +115,10 @@ def evaluate_mark_price(snapshot: PositionSnapshot, mark: Decimal) -> list[Fill]
 
     if _stop_hit(snapshot, mark):
         price = snapshot.stop_loss
+        at_entry = price == snapshot.entry_price and snapshot.take_profits_hit > 0
         return [
             Fill(
-                reason=CloseReason.STOP_LOSS,
+                reason=CloseReason.BREAKEVEN if at_entry else CloseReason.STOP_LOSS,
                 price=price,
                 quantity=remaining,
                 pnl=pnl(snapshot.side, snapshot.entry_price, price, remaining),
@@ -138,6 +144,23 @@ def evaluate_mark_price(snapshot: PositionSnapshot, mark: Decimal) -> list[Fill]
         remaining -= quantity
         index += 1
     return fills
+
+
+def stop_after_fills(snapshot: PositionSnapshot, fills: list[Fill]) -> Decimal | None:
+    """The new stop once these fills are applied, or None when the stop stays where it is.
+
+    With the breakeven rule on, the stop moves to the entry when TP1 fills and some of the
+    position is still open. It only ever moves toward the entry, never back.
+    """
+    if not snapshot.move_stop_to_entry_after_tp1 or snapshot.stop_loss == snapshot.entry_price:
+        return None
+    targets_hit = [f for f in fills if f.reason is CloseReason.TAKE_PROFIT]
+    if not targets_hit:
+        return None
+    left = snapshot.remaining_quantity - sum((f.quantity for f in fills), Decimal(0))
+    if left <= 0:
+        return None
+    return snapshot.entry_price
 
 
 def unrealized_pnl(

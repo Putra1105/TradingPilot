@@ -172,6 +172,8 @@ class TenantSettings(TimestampMixin, Base):
     # Off: signals without a stop loss are rejected. On: a stop is placed this % from entry.
     default_stop_loss_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     default_stop_loss_pct: Mapped[Decimal] = mapped_column(DecimalType(), default=Decimal("5"))
+    # On: once TP1 fills, the stop of the rest of the position moves to the entry price.
+    move_stop_to_entry_after_tp1: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class Position(TimestampMixin, Base):
@@ -193,7 +195,12 @@ class Position(TimestampMixin, Base):
     quantity: Mapped[Decimal] = mapped_column(DecimalType())
     remaining_quantity: Mapped[Decimal] = mapped_column(DecimalType())
     leverage: Mapped[int] = mapped_column(Integer)
+    # Current stop; it can move (breakeven). initial_stop_loss keeps the stop it opened with.
     stop_loss: Mapped[Decimal] = mapped_column(DecimalType())
+    initial_stop_loss: Mapped[Decimal | None] = mapped_column(DecimalType())
+    # Copied from the tenant settings when the position opens, so a later settings change
+    # never alters an open trade.
+    move_stop_to_entry_after_tp1: Mapped[bool] = mapped_column(Boolean, default=False)
     take_profits: Mapped[list[str]] = mapped_column(JsonType)
     take_profits_hit: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[str] = mapped_column(String(16))
