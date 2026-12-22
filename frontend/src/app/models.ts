@@ -11,6 +11,8 @@ export interface ComponentStatus {
 export interface Summary {
   paper_trading_enabled: boolean;
   live_trading_enabled: boolean;
+  execution_mode: ExecutionMode;
+  live_open_positions: number;
   starting_balance: Decimal;
   realized_pnl: Decimal;
   realized_pnl_pct: Decimal | null;

@@ -600,3 +600,17 @@ def test_normalize_phone() -> None:
     assert normalize_phone("+62 851-5680-5404") == "+6285156805404"
     assert normalize_phone("006285156805404") == "+6285156805404"
     assert normalize_phone("6285156805404") == "+6285156805404"
+
+
+def test_binance_account_is_cached_briefly(client: TestClient, fake_redis: FakeRedis) -> None:
+    client.put("/api/v1/connections/binance", json={"api_key": API_KEY, "api_secret": API_SECRET})
+    before = len(FakeBinance.created)
+    first = client.get("/api/v1/connections/binance/account").json()
+    second = client.get("/api/v1/connections/binance/account").json()
+    assert first == second
+    assert len(FakeBinance.created) == before + 1  # one Binance call for both reads
+    # A new key (or removing it) clears the cache.
+    client.put("/api/v1/connections/binance", json={"api_key": API_KEY, "api_secret": API_SECRET})
+    created = len(FakeBinance.created)
+    client.get("/api/v1/connections/binance/account")
+    assert len(FakeBinance.created) == created + 1

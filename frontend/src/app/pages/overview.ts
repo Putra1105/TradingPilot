@@ -3,7 +3,7 @@ import { RouterLink } from '@angular/router';
 
 import { Api } from '../api';
 import { dateTime, errorText, money, pct, pnlClass, poll, price, reason, signed } from '../format';
-import { Position, Summary } from '../models';
+import { BinanceAccount, Position, Summary } from '../models';
 
 @Component({
   selector: 'app-overview',
@@ -12,7 +12,7 @@ import { Position, Summary } from '../models';
     <div class="page-head">
       <div>
         <h1>Ringkasan</h1>
-        <div class="muted">Akun paper trading · diperbarui tiap 5 detik</div>
+        <div class="muted">Akun paper diperbarui tiap 5 detik · akun Binance asli tiap 10 detik</div>
       </div>
     </div>
 
@@ -21,9 +21,70 @@ import { Position, Summary } from '../models';
     }
 
     @if (summary(); as s) {
-      @if (s.live_trading_enabled || !s.paper_trading_enabled) {
-        <div class="notice error">Mode trading tidak aman: periksa konfigurasi server.</div>
+      @if (!s.paper_trading_enabled) {
+        <div class="notice error">Konfigurasi server tidak aman: PAPER_TRADING_ENABLED harus true.</div>
       }
+
+      <div class="card section binance" [class.real]="s.execution_mode === 'REAL'">
+        <div class="section-head">
+          <h2>Akun Binance (asli)</h2>
+          @if (account(); as a) {
+            <span class="muted small">diperbarui {{ dateTime(a.fetched_at) }}</span>
+          }
+        </div>
+        @if (binanceConnected() === false) {
+          <p class="muted">
+            Belum tersambung. Hubungkan API key di <a routerLink="/koneksi">Koneksi</a> untuk melihat
+            saldo dan posisi asli di sini.
+          </p>
+        } @else if (accountError()) {
+          <div class="notice error small">{{ accountError() }}</div>
+        } @else if (account(); as a) {
+          <div class="grid stats mini">
+            <div class="stat"><div class="label">Wallet</div><div class="value">{{ money(a.wallet_balance) }} <span class="small muted">USDT</span></div></div>
+            <div class="stat"><div class="label">Tersedia</div><div class="value">{{ money(a.available_balance) }}</div></div>
+            <div class="stat"><div class="label">Margin balance</div><div class="value">{{ money(a.margin_balance) }}</div></div>
+            <div class="stat"><div class="label">PnL berjalan</div>
+              <div class="value" [class]="pnlClass(a.unrealized_pnl)">{{ signed(a.unrealized_pnl) }}</div></div>
+          </div>
+          @if (a.positions.length) {
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Simbol</th><th>Arah</th><th class="num">Qty</th><th class="num">Entry</th>
+                    <th class="num">Mark</th><th class="num">PnL</th><th class="num">Likuidasi</th><th>Dari</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (p of a.positions; track p.symbol + p.side) {
+                    <tr>
+                      <td><strong>{{ p.symbol }}</strong> <span class="muted small">{{ p.leverage }}x {{ p.margin_type.toLowerCase() }}</span></td>
+                      <td><span class="badge" [class.long]="p.side === 'LONG'" [class.short]="p.side === 'SHORT'">{{ p.side }}</span></td>
+                      <td class="num">{{ price(p.quantity) }}</td>
+                      <td class="num">{{ price(p.entry_price) }}</td>
+                      <td class="num">{{ price(p.mark_price) }}</td>
+                      <td class="num" [class]="pnlClass(p.unrealized_pnl)">{{ signed(p.unrealized_pnl) }}</td>
+                      <td class="num">{{ price(p.liquidation_price) }}</td>
+                      <td>
+                        @if (managed(p.symbol, p.side)) {
+                          <span class="badge bad" title="Dibuka TradePilot (mode Real), SL/TP dijaga">TradePilot</span>
+                        } @else {
+                          <span class="badge" title="Dibuka di luar TradePilot: SL/TP tidak dikelola TradePilot">manual</span>
+                        }
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          } @else {
+            <div class="empty">Tidak ada posisi terbuka di Binance.</div>
+          }
+        } @else {
+          <p class="muted">Memuat akun Binance…</p>
+        }
+      </div>
 
       <div class="grid stats">
         <div class="card stat">
@@ -71,7 +132,11 @@ import { Position, Summary } from '../models';
         <div class="card">
           <h2>Status sistem</h2>
           <ul class="status-list">
-            <li><span class="dot on"></span>Mode: <strong>PAPER TRADING</strong> (live terkunci)</li>
+            <li>
+              <span class="dot on"></span>Mode:
+              <strong>{{ modeLabel(s.execution_mode) }}</strong>
+              @if (s.live_open_positions) { <span class="badge bad">{{ s.live_open_positions }} posisi Real</span> }
+            </li>
             @for (c of components(s); track c.key) {
               <li>
                 <span class="dot" [class.on]="c.online" [class.off]="!c.online"></span>
@@ -105,7 +170,7 @@ import { Position, Summary } from '../models';
 
       <div class="card section">
         <div class="section-head">
-          <h2>Posisi berjalan</h2>
+          <h2>Posisi berjalan (TradePilot)</h2>
           <a routerLink="/posisi">Lihat semua →</a>
         </div>
         @if (positions().length) {
@@ -120,7 +185,7 @@ import { Position, Summary } from '../models';
               <tbody>
                 @for (p of positions().slice(0, 5); track p.id) {
                   <tr>
-                    <td><strong>{{ p.symbol }}</strong> <span class="muted small">{{ p.leverage }}x</span></td>
+                    <td><strong>{{ p.symbol }}</strong> <span class="muted small">{{ p.leverage }}x</span>@if (p.is_live) { <span class="badge bad">REAL</span> }</td>
                     <td><span class="badge" [class.long]="p.side === 'LONG'" [class.short]="p.side === 'SHORT'">{{ p.side }}</span></td>
                     <td class="num">{{ price(p.entry_price) }}</td>
                     <td class="num">{{ price(p.last_mark_price) }}</td>
@@ -149,6 +214,9 @@ import { Position, Summary } from '../models';
     h3 { font-size: 13px; margin: 16px 0 8px; color: var(--text-dim); }
     .section-head { display: flex; justify-content: space-between; align-items: baseline; }
     .section-head a { color: var(--accent); text-decoration: none; font-size: 13px; }
+    .binance { margin-bottom: 18px; }
+    .binance.real { border: 1px solid var(--loss); }
+    .mini { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-bottom: 12px; }
   `,
 })
 export class Overview {
@@ -156,6 +224,9 @@ export class Overview {
   protected readonly summary = signal<Summary | null>(null);
   protected readonly positions = signal<Position[]>([]);
   protected readonly error = signal('');
+  protected readonly binanceConnected = signal<boolean | null>(null);
+  protected readonly account = signal<BinanceAccount | null>(null);
+  protected readonly accountError = signal('');
 
   protected readonly money = money;
   protected readonly signed = signed;
@@ -167,6 +238,41 @@ export class Overview {
 
   constructor() {
     poll(() => this.load(), 5000);
+    poll(() => this.loadAccount(), 10000);
+  }
+
+  private loadAccount(): void {
+    if (this.binanceConnected() === null) {
+      this.api.binance().subscribe({
+        next: (b) => {
+          this.binanceConnected.set(b.connected);
+          if (b.connected) {
+            this.loadAccount();
+          }
+        },
+        error: () => this.binanceConnected.set(null),
+      });
+      return;
+    }
+    if (!this.binanceConnected()) {
+      return;
+    }
+    this.api.binanceAccount().subscribe({
+      next: (a) => {
+        this.account.set(a);
+        this.accountError.set('');
+      },
+      error: (e) => this.accountError.set(errorText(e)),
+    });
+  }
+
+  /** True when TradePilot holds an open REAL position for this Binance position. */
+  protected managed(symbol: string, side: string): boolean {
+    return this.positions().some((p) => p.is_live && p.symbol === symbol && p.side === side);
+  }
+
+  protected modeLabel(mode: string): string {
+    return mode === 'REAL' ? 'REAL · uang asli' : mode === 'TESTNET' ? 'TESTNET (dana palsu)' : 'PAPER TRADING';
   }
 
   private load(): void {

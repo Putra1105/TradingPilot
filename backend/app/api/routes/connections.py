@@ -93,7 +93,12 @@ def read_binance(db: DbSession, tenant_id: TenantId) -> BinanceStatusOut:
 
 @router.put("/binance", response_model=BinanceStatusOut)
 def write_binance(
-    body: BinanceKeyIn, db: DbSession, tenant_id: TenantId, box: Box, factory: BinanceFactory
+    body: BinanceKeyIn,
+    db: DbSession,
+    tenant_id: TenantId,
+    box: Box,
+    factory: BinanceFactory,
+    redis: RedisClient,
 ) -> BinanceStatusOut:
     try:
         save_binance_key(
@@ -108,26 +113,50 @@ def write_binance(
         db.rollback()
         raise _problem(exc) from None
     db.commit()
+    _forget_account(redis, tenant_id)
     return _binance_out(db, tenant_id)
 
 
 @router.delete("/binance", status_code=status.HTTP_204_NO_CONTENT)
-def remove_binance(db: DbSession, tenant_id: TenantId) -> Response:
+def remove_binance(db: DbSession, tenant_id: TenantId, redis: RedisClient) -> Response:
     delete_binance_key(db, tenant_id)
     db.commit()
+    _forget_account(redis, tenant_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# The dashboard polls the account (Ringkasan, every few seconds, maybe in several tabs): one
+# Binance request per tenant per ACCOUNT_CACHE_SECONDS at most, well inside the rate limit.
+ACCOUNT_CACHE_SECONDS = 5
+
+
+def _account_key(tenant_id: uuid.UUID) -> str:
+    return f"tradepilot:binance_account:{tenant_id}"
+
+
+def _forget_account(redis: Redis, tenant_id: uuid.UUID) -> None:
+    try:
+        redis.delete(_account_key(tenant_id))
+    except RedisError as exc:
+        logger.warning("cannot clear the account cache: %s", exc)
 
 
 @router.get("/binance/account", response_model=BinanceAccountOut)
 def read_binance_account(
-    db: DbSession, tenant_id: TenantId, box: Box, factory: BinanceFactory
+    db: DbSession, tenant_id: TenantId, box: Box, factory: BinanceFactory, redis: RedisClient
 ) -> BinanceAccountOut:
-    """The real Binance futures account, read-only. Shown next to the paper account."""
+    """The real Binance futures account, read-only (balances, open positions)."""
+    try:
+        cached = redis.get(_account_key(tenant_id))
+    except RedisError:
+        cached = None
+    if cached:
+        return BinanceAccountOut.model_validate_json(str(cached))
     try:
         account = binance_account(db, box, tenant_id, factory)
     except ConnectionProblem as exc:
         raise _problem(exc) from None
-    return BinanceAccountOut.model_validate(
+    out = BinanceAccountOut.model_validate(
         {
             "wallet_balance": account.wallet_balance,
             "unrealized_pnl": account.unrealized_pnl,
@@ -138,6 +167,11 @@ def read_binance_account(
             "fetched_at": datetime.now(UTC),
         }
     )
+    try:
+        redis.set(_account_key(tenant_id), out.model_dump_json(), ex=ACCOUNT_CACHE_SECONDS)
+    except RedisError as exc:
+        logger.warning("cannot cache the account: %s", exc)
+    return out
 
 
 # -- Telegram ------------------------------------------------------------------------------
