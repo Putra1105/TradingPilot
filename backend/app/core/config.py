@@ -53,8 +53,8 @@ class Settings(BaseSettings):
     # default_stop_loss_pct % from the entry and the trade is marked as using it.
     default_stop_loss_enabled: bool = False
     default_stop_loss_pct: Decimal = Field(default=Decimal("5"), gt=0, lt=100)
-    # Move the stop of the rest of a position to its entry once TP1 fills (paper).
-    move_stop_to_entry_after_tp1: bool = False
+    # Every take profit hit moves the stop up a level: entry after TP1, TP1 after TP2, ...
+    step_stop_after_tp: bool = True
     max_leverage: int = Field(default=20, ge=1, le=125)
     default_leverage: int = Field(default=5, ge=1, le=125)
     max_stop_loss_distance_pct: Decimal = Field(default=Decimal("15"), gt=0, lt=100)

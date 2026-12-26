@@ -77,7 +77,8 @@ type SortKey = 'realized_pnl' | 'avg_r' | 'win_rate_pct' | 'closed_trades' | 'in
                 }
               </div>
               <div class="muted">
-                Ditutup: {{ g.take_profit_closes }} TP · {{ g.stop_loss_closes }} SL · {{ g.breakeven_closes }} BE
+                Ditutup: {{ g.take_profit_closes }} TP · {{ g.stop_loss_closes }} SL · {{ g.breakeven_closes }} BE ·
+                {{ g.trailing_stop_closes }} SL naik
                 @if (g.liquidations) {
                   · <span class="loss">{{ g.liquidations }} likuidasi</span>
                 }

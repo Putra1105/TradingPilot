@@ -29,7 +29,7 @@ class SettingsOut(_ReadModel):
     fixed_margin_usdt: Money
     default_stop_loss_enabled: bool
     default_stop_loss_pct: Money
-    move_stop_to_entry_after_tp1: bool
+    step_stop_after_tp: bool
     live_max_margin_usdt: Money
     live_daily_loss_limit_usdt: Money
     live_max_open_positions: int
@@ -60,7 +60,7 @@ class SettingsUpdate(BaseModel):
     fixed_margin_usdt: Money | None = Field(default=None, gt=0, le=Decimal("1000000000"))
     default_stop_loss_enabled: bool | None = None
     default_stop_loss_pct: Money | None = Field(default=None, gt=0, lt=100)
-    move_stop_to_entry_after_tp1: bool | None = None
+    step_stop_after_tp: bool | None = None
     live_max_margin_usdt: Money | None = Field(default=None, gt=0, le=Decimal("1000000"))
     live_daily_loss_limit_usdt: Money | None = Field(default=None, gt=0, le=Decimal("1000000"))
     live_max_open_positions: int | None = Field(default=None, ge=1, le=50)
@@ -91,7 +91,7 @@ class PositionOut(_ReadModel):
     stop_loss: Money
     # The stop it opened with; differs from stop_loss once the stop moved to the entry.
     initial_stop_loss: Money | None = None
-    move_stop_to_entry_after_tp1: bool = False
+    step_stop_after_tp: bool = False
     # Real-money position (REAL mode).
     is_live: bool = False
     stop_loss_is_default: bool = False
@@ -195,6 +195,7 @@ class SourcePerformanceOut(BaseModel):
     take_profit_closes: int
     stop_loss_closes: int
     breakeven_closes: int
+    trailing_stop_closes: int
     liquidations: int
     realized_pnl: Money
     unrealized_pnl: Money

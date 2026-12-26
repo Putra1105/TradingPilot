@@ -120,29 +120,27 @@ def test_short_liquidation_and_safe_leverage() -> None:
     assert fill.reason is CloseReason.STOP_LOSS
 
 
-BREAKEVEN_LONG = replace(LONG, move_stop_to_entry_after_tp1=True)
+STEPPED_LONG = replace(LONG, step_stop_after_tp=True)
 
 
 def test_breakeven_moves_stop_to_entry_after_tp1() -> None:
-    fills = evaluate_mark_price(BREAKEVEN_LONG, D("106"))
+    fills = evaluate_mark_price(STEPPED_LONG, D("106"))
     assert [f.target_index for f in fills] == [0]
-    assert stop_after_fills(BREAKEVEN_LONG, fills) == D("100")
+    assert stop_after_fills(STEPPED_LONG, fills) == D("100")
 
 
 def test_breakeven_off_or_no_target_keeps_the_stop() -> None:
     assert stop_after_fills(LONG, evaluate_mark_price(LONG, D("106"))) is None
-    assert stop_after_fills(BREAKEVEN_LONG, evaluate_mark_price(BREAKEVEN_LONG, D("101"))) is None
+    assert stop_after_fills(STEPPED_LONG, evaluate_mark_price(STEPPED_LONG, D("101"))) is None
     # Already at the entry: nothing to move.
-    moved = replace(
-        BREAKEVEN_LONG, stop_loss=D("100"), take_profits_hit=1, remaining_quantity=D("5")
-    )
+    moved = replace(STEPPED_LONG, stop_loss=D("100"), take_profits_hit=1, remaining_quantity=D("5"))
     assert stop_after_fills(moved, evaluate_mark_price(moved, D("106"))) is None
 
 
 def test_breakeven_not_moved_when_every_target_fills_at_once() -> None:
-    fills = evaluate_mark_price(BREAKEVEN_LONG, D("111"))
+    fills = evaluate_mark_price(STEPPED_LONG, D("111"))
     assert len(fills) == 2
-    assert stop_after_fills(BREAKEVEN_LONG, fills) is None
+    assert stop_after_fills(STEPPED_LONG, fills) is None
 
 
 def test_stop_at_entry_after_tp1_closes_as_breakeven() -> None:
@@ -156,6 +154,51 @@ def test_stop_at_entry_after_tp1_closes_as_breakeven() -> None:
 
 
 def test_short_breakeven_moves_stop_down_to_entry() -> None:
-    short = replace(SHORT, move_stop_to_entry_after_tp1=True)
+    short = replace(SHORT, step_stop_after_tp=True)
     fills = evaluate_mark_price(short, D("94"))
     assert stop_after_fills(short, fills) == D("100")
+
+
+FOUR_TARGETS = replace(
+    SHORT, take_profits=(D("98"), D("96"), D("94"), D("92")), step_stop_after_tp=True
+)
+
+
+def test_stop_steps_up_one_level_per_target() -> None:
+    """Four targets: 25% each; the stop goes entry -> TP1 -> TP2, and TP4 closes the rest."""
+    snapshot = FOUR_TARGETS
+    stops = []
+    for mark in ("98", "96", "94"):
+        fills = evaluate_mark_price(snapshot, D(mark))
+        assert [f.quantity for f in fills] == [D("2.5")]
+        new_stop = stop_after_fills(snapshot, fills)
+        assert new_stop is not None
+        stops.append(new_stop)
+        snapshot = replace(
+            snapshot,
+            stop_loss=new_stop,
+            take_profits_hit=snapshot.take_profits_hit + 1,
+            remaining_quantity=snapshot.remaining_quantity - D("2.5"),
+        )
+    assert stops == [D("100"), D("98"), D("96")]
+    last = evaluate_mark_price(snapshot, D("92"))
+    assert [f.quantity for f in last] == [D("2.5")]
+    assert stop_after_fills(snapshot, last) is None
+
+
+def test_two_targets_in_one_price_step_to_the_highest_level() -> None:
+    fills = evaluate_mark_price(FOUR_TARGETS, D("95.5"))
+    assert len(fills) == 2
+    assert stop_after_fills(FOUR_TARGETS, fills) == D("98")
+
+
+def test_stop_at_an_earlier_target_closes_in_profit() -> None:
+    moved = replace(FOUR_TARGETS, stop_loss=D("98"), take_profits_hit=2, remaining_quantity=D("5"))
+    [fill] = evaluate_mark_price(moved, D("98.5"))
+    assert fill.reason is CloseReason.TRAILING_STOP
+    assert fill.price == D("98") and fill.pnl == D("10")
+
+
+def test_stop_never_moves_back() -> None:
+    tighter = replace(FOUR_TARGETS, stop_loss=D("97"))
+    assert stop_after_fills(tighter, evaluate_mark_price(tighter, D("96"))) is None

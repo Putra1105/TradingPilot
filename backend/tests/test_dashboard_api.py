@@ -363,13 +363,13 @@ def test_default_stop_loss_setting(client: TestClient, tenant: Tenant) -> None:
         assert client.put("/api/v1/settings", headers=headers, json=bad).status_code == 422
 
 
-def test_move_stop_to_entry_setting(client: TestClient, tenant: Tenant) -> None:
+def test_step_stop_setting(client: TestClient, tenant: Tenant) -> None:
     headers = _headers(tenant)
     default = client.get("/api/v1/settings", headers=headers).json()
-    assert default["move_stop_to_entry_after_tp1"] is False
+    assert default["step_stop_after_tp"] is True
     saved = client.put(
-        "/api/v1/settings", headers=headers, json={"move_stop_to_entry_after_tp1": True}
+        "/api/v1/settings", headers=headers, json={"step_stop_after_tp": False}
     ).json()
-    assert saved["move_stop_to_entry_after_tp1"] is True
-    bad = {"move_stop_to_entry_after_tp1": "maybe"}
+    assert saved["step_stop_after_tp"] is False
+    bad = {"step_stop_after_tp": "maybe"}
     assert client.put("/api/v1/settings", headers=headers, json=bad).status_code == 422

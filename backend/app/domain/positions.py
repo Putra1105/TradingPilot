@@ -4,8 +4,9 @@ Take-profit policy: the position is split equally across all targets (the last t
 any rounding remainder). Each target hit closes its share; a stop-loss closes everything that
 is left. Fills are assumed at the level price itself (no slippage, no fees): see ADR 0003.
 
-Optional breakeven rule: once TP1 fills, the stop of the rest moves to the entry price. A
-stop hit at the entry then closes as BREAKEVEN instead of STOP_LOSS.
+Stepped stop (a setting, on by default): every target hit moves the stop of the rest up one
+level: to the entry after TP1, to TP1 after TP2, to TP2 after TP3, and so on. A stop hit at
+the entry closes as BREAKEVEN, one hit above it as TRAILING_STOP, instead of STOP_LOSS.
 """
 
 from dataclasses import dataclass
@@ -21,6 +22,8 @@ class CloseReason(StrEnum):
     STOP_LOSS = "STOP_LOSS"
     LIQUIDATION = "LIQUIDATION"
     BREAKEVEN = "BREAKEVEN"
+    # A stepped stop that sits at an earlier target: the rest closes in profit.
+    TRAILING_STOP = "TRAILING_STOP"
     # Closed by hand on the exchange (emergency stop).
     MANUAL_CLOSE = "MANUAL_CLOSE"
 
@@ -35,7 +38,7 @@ class PositionSnapshot:
     take_profits: tuple[Decimal, ...]
     take_profits_hit: int
     leverage: int = 1
-    move_stop_to_entry_after_tp1: bool = False
+    step_stop_after_tp: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,10 +120,9 @@ def evaluate_mark_price(snapshot: PositionSnapshot, mark: Decimal) -> list[Fill]
 
     if _stop_hit(snapshot, mark):
         price = snapshot.stop_loss
-        at_entry = price == snapshot.entry_price and snapshot.take_profits_hit > 0
         return [
             Fill(
-                reason=CloseReason.BREAKEVEN if at_entry else CloseReason.STOP_LOSS,
+                reason=stop_close_reason(snapshot.side, snapshot.entry_price, price),
                 price=price,
                 quantity=remaining,
                 pnl=pnl(snapshot.side, snapshot.entry_price, price, remaining),
@@ -148,13 +150,27 @@ def evaluate_mark_price(snapshot: PositionSnapshot, mark: Decimal) -> list[Fill]
     return fills
 
 
+def stop_close_reason(side: Side, entry: Decimal, stop: Decimal) -> CloseReason:
+    """How a hit stop closes the position: at a loss, at the entry, or in profit."""
+    result = pnl(side, entry, stop, Decimal(1))
+    if result == 0:
+        return CloseReason.BREAKEVEN
+    return CloseReason.TRAILING_STOP if result > 0 else CloseReason.STOP_LOSS
+
+
+def stepped_stop(entry: Decimal, targets: tuple[Decimal, ...], targets_hit: int) -> Decimal:
+    """The stepped stop after targets_hit (>= 1) targets: the entry, then TP1, TP2, ..."""
+    if targets_hit < 1:
+        raise ValueError("targets_hit must be >= 1")
+    return entry if targets_hit == 1 else targets[targets_hit - 2]
+
+
 def stop_after_fills(snapshot: PositionSnapshot, fills: list[Fill]) -> Decimal | None:
     """The new stop once these fills are applied, or None when the stop stays where it is.
 
-    With the breakeven rule on, the stop moves to the entry when TP1 fills and some of the
-    position is still open. It only ever moves toward the entry, never back.
+    It only ever moves in the direction of the profit, never back.
     """
-    if not snapshot.move_stop_to_entry_after_tp1 or snapshot.stop_loss == snapshot.entry_price:
+    if not snapshot.step_stop_after_tp:
         return None
     targets_hit = [f for f in fills if f.reason is CloseReason.TAKE_PROFIT]
     if not targets_hit:
@@ -162,7 +178,13 @@ def stop_after_fills(snapshot: PositionSnapshot, fills: list[Fill]) -> Decimal |
     left = snapshot.remaining_quantity - sum((f.quantity for f in fills), Decimal(0))
     if left <= 0:
         return None
-    return snapshot.entry_price
+    new_stop = stepped_stop(
+        snapshot.entry_price,
+        snapshot.take_profits,
+        snapshot.take_profits_hit + len(targets_hit),
+    )
+    improves = pnl(snapshot.side, snapshot.stop_loss, new_stop, Decimal(1)) > 0
+    return new_stop if improves else None
 
 
 def unrealized_pnl(

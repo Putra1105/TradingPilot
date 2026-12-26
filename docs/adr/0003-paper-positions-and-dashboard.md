@@ -16,7 +16,7 @@ nothing happened. No position was tracked and no stop loss or take profit ever t
 2. **Take-profit policy: split equally.** Quantity is divided evenly across all targets, and
    the last target takes the rounding remainder. A stop loss closes whatever is left. This
    is a simple, transparent default. Other policies (all at TP1, moving the stop to
-   breakeven) would be a tenant setting later.
+   breakeven) would be a tenant setting later. The stop now steps up per target: ADR 0009.
 3. **Fills at the level price, no costs.** Exits fill exactly at the SL/TP price, with no
    fees, slippage or funding. This flatters results somewhat, and the dashboard and README
    say so.

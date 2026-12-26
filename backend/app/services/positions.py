@@ -36,7 +36,7 @@ def snapshot_of(position: Position) -> PositionSnapshot:
         take_profits=tuple(Decimal(tp) for tp in position.take_profits),
         take_profits_hit=position.take_profits_hit,
         leverage=position.leverage,
-        move_stop_to_entry_after_tp1=bool(position.move_stop_to_entry_after_tp1),
+        step_stop_after_tp=bool(position.step_stop_after_tp),
     )
 
 
@@ -87,8 +87,13 @@ def apply_mark_price(
         apply_fill(session, position, fill, now)
     new_stop = stop_after_fills(snapshot, fills)
     if new_stop is not None:
-        move_stop(session, position, new_stop, "TP1 hit: stop moved to entry")
+        move_stop(session, position, new_stop, stop_note(position.take_profits_hit))
     return fills
+
+
+def stop_note(targets_hit: int) -> str:
+    where = "entry" if targets_hit == 1 else f"TP{targets_hit - 1}"
+    return f"TP{targets_hit} hit: stop moved to {where}"
 
 
 def move_stop(session: Session, position: Position, new_stop: Decimal, why: str) -> None:

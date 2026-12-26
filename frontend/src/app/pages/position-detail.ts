@@ -90,8 +90,11 @@ export class PositionDetailView {
     if (reasonCode === 'BREAKEVEN') {
       return 'Kena SL di entry (breakeven) · posisi ditutup';
     }
+    if (reasonCode === 'TRAILING_STOP') {
+      return 'Kena SL yang sudah naik (untung) · posisi ditutup';
+    }
     if (reasonCode === 'STOP_MOVED') {
-      return `SL digeser ${this.price(this.asText(e.payload?.['from_stop']))} → ${this.price(this.asText(e.payload?.['to_stop']))} (TP1 kena)`;
+      return `SL digeser ${this.price(this.asText(e.payload?.['from_stop']))} → ${this.price(this.asText(e.payload?.['to_stop']))}`;
     }
     if (reasonCode === 'TAKE_PROFIT') {
       const target = e.payload?.['target'];

@@ -150,10 +150,10 @@ def test_positions_are_tenant_scoped(
 
 def test_breakeven_rule_moves_stop_and_closes_at_entry(session: Session, tenant: Tenant) -> None:
     settings = get_or_create_settings(session, tenant.id, DEFAULTS)
-    settings.move_stop_to_entry_after_tp1 = True
+    settings.step_stop_after_tp = True
     session.commit()
     position = _open_btc_long(session, tenant)
-    assert position.move_stop_to_entry_after_tp1 is True
+    assert position.step_stop_after_tp is True
     assert position.initial_stop_loss == D("64000")
 
     apply_mark_price(session, position, D("66100"))  # TP1
@@ -184,9 +184,11 @@ def test_breakeven_rule_moves_stop_and_closes_at_entry(session: Session, tenant:
 
 
 def test_settings_change_does_not_touch_open_positions(session: Session, tenant: Tenant) -> None:
-    position = _open_btc_long(session, tenant)
     settings = get_or_create_settings(session, tenant.id, DEFAULTS)
-    settings.move_stop_to_entry_after_tp1 = True
+    settings.step_stop_after_tp = False
+    session.commit()
+    position = _open_btc_long(session, tenant)
+    settings.step_stop_after_tp = True
     session.commit()
 
     apply_mark_price(session, position, D("66100"))  # TP1

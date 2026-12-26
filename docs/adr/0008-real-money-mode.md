@@ -48,9 +48,8 @@ take profits, sync of real fills).
 7. **Leaving REAL.** Switching to PAPER/TESTNET, or `sudo tradepilot live off`, stops new real
    entries only. Open real positions keep being synced and protected by the monitor with the
    tenant's key.
-8. **Breakeven on the exchange.** With the rule on (ADR of the breakeven setting), after TP1
-   the stop order is cancelled and replaced by one at the entry (`-be` client id); a fill of it
-   closes as `BREAKEVEN`.
+8. **Stepped stop on the exchange.** With the rule on (ADR 0009), every target that fills
+   replaces the stop order by one a level higher.
 9. **Separate books.** `positions.is_live` marks real positions. The paper account (balance,
    summary) excludes them; lists show a REAL badge.
 
@@ -60,7 +59,7 @@ take profits, sync of real fills).
   is responsible for the limits, the key permissions and watching the account.
 - The position monitor polls every few seconds: the emergency stop takes effect on its next
   pass, not instantly. Stop losses and take profits live on Binance, so they work even if the
-  server is down; a new entry, a breakeven move or the emergency stop do not.
+  server is down; a new entry, a stop move or the emergency stop do not.
 - Limit entries that do not fill are cancelled after `TESTNET_ENTRY_TIMEOUT_SECONDS` (also used
   for REAL).
 - Not done: per-symbol leverage brackets beyond Binance's own rejection, funding fees, partial

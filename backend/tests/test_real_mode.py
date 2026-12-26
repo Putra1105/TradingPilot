@@ -1,5 +1,5 @@
 """REAL mode (ADR 0008): dashboard login, the checks before REAL, the REAL guards, and the
-exchange-side breakeven and emergency stop. No request ever reaches Binance here."""
+exchange-side stepped stop and emergency stop. No request ever reaches Binance here."""
 
 from __future__ import annotations
 
@@ -23,12 +23,12 @@ from app.core.config import Settings, get_settings
 from app.core.secrets import SecretBox
 from app.db.models import ExchangeCredential, Order, Position, Signal, TradeEvent
 from app.db.session import get_db
-from app.domain.enums import PositionStatus, SignalStatus
+from app.domain.enums import PositionStatus, Side, SignalStatus
 from app.exchange.binance_account import FuturesAccount
 from app.exchange.binance_testnet import (
     BinanceLiveAdapter,
-    breakeven_stop_id,
     close_id,
+    stepped_stop_id,
     stop_loss_id,
     take_profit_id,
 )
@@ -483,7 +483,7 @@ def test_worker_fails_signal_when_real_not_ready(
     assert reason[-1]["code"] == "LIVE_NOT_READY"
 
 
-# ---- exchange side: breakeven and emergency stop ---------------------------------------------
+# ---- exchange side: stepped stop and emergency stop ---------------------------------------------
 
 
 class FakeLiveBinance(FakeBinance):
@@ -519,7 +519,7 @@ def _live_adapter(fake: FakeBinance) -> BinanceLiveAdapter:
 
 def _live_position(session: Session, tenant_id: uuid.UUID, adapter: BinanceLiveAdapter) -> Order:
     settings = get_or_create_settings(session, tenant_id, LIVE_SETTINGS)
-    settings.move_stop_to_entry_after_tp1 = True
+    settings.step_stop_after_tp = True
     session.commit()
     order = execute_signal(
         session,
@@ -557,17 +557,99 @@ def test_exchange_breakeven_replaces_the_stop_order(
     assert position.is_live and position.take_profits_hit == 1
     assert position.stop_loss == position.entry_price
     assert fake.algos[stop_loss_id(cid)]["algoStatus"] == "CANCELED"
-    be = fake.algos[breakeven_stop_id(cid)]
+    be = fake.algos[stepped_stop_id(cid, 1)]
     assert D(be["triggerPrice"]) == D("65250") and be["closePosition"] == "true"
 
     # A second pass does not move it again.
     sync_positions(session_factory, adapter)
     assert len([p for p in fake.posted("/fapi/v1/algoOrder") if p["type"] == "STOP_MARKET"]) == 2
 
-    fake.trigger(breakeven_stop_id(cid), price="65250", quantity="0.04")
+    fake.trigger(stepped_stop_id(cid, 1), price="65250", quantity="0.04")
     sync_positions(session_factory, adapter)
     position = _reload(session)
     assert position.status == PositionStatus.CLOSED and position.close_reason == "BREAKEVEN"
+
+
+def _three_target_position(
+    session: Session, tenant_id: uuid.UUID, adapter: BinanceLiveAdapter, factory: sessionmaker
+) -> str:
+    """A live position with three targets, protected on the (fake) exchange."""
+    order = _live_position(session, tenant_id, adapter)
+    cid = order.client_order_id
+    position = session.scalar(select(Position))
+    assert position is not None
+    position.take_profits = ["66000", "67000", "68000"]
+    session.commit()
+    sync_positions(factory, adapter)
+    return cid
+
+
+def test_exchange_stop_steps_to_tp1_after_tp2(
+    session: Session, session_factory: sessionmaker[Session], tenant
+) -> None:
+    fake = FakeLiveBinance()
+    adapter = _live_adapter(fake)
+    cid = _three_target_position(session, tenant.id, adapter, session_factory)
+    quantity = fake.algos[take_profit_id(cid, 0)]["quantity"]
+
+    fake.trigger(take_profit_id(cid, 0), price="66000", quantity=quantity)
+    sync_positions(session_factory, adapter)
+    fake.trigger(take_profit_id(cid, 1), price="67000", quantity=quantity)
+    sync_positions(session_factory, adapter)
+    position = _reload(session)
+    assert position.stop_loss == D("66000") and position.take_profits_hit == 2
+    assert fake.algos[stepped_stop_id(cid, 1)]["algoStatus"] == "CANCELED"
+    assert D(fake.algos[stepped_stop_id(cid, 2)]["triggerPrice"]) == D("66000")
+
+    left = str(position.remaining_quantity)
+    fake.trigger(stepped_stop_id(cid, 2), price="66000", quantity=left)
+    sync_positions(session_factory, adapter)
+    position = _reload(session)
+    assert position.status == PositionStatus.CLOSED
+    assert position.close_reason == "TRAILING_STOP" and position.remaining_quantity == 0
+
+
+def test_exchange_closes_at_market_when_price_already_passed_the_new_stop(
+    session: Session, session_factory: sessionmaker[Session], tenant
+) -> None:
+    class PassedStop(FakeLiveBinance):
+        market_price = "65200"
+
+        def handle(self, request: httpx.Request) -> httpx.Response:
+            params = dict(httpx.QueryParams(request.url.query.decode()))
+            if request.method == "POST" and params.get("clientAlgoId", "").endswith("-be"):
+                return self._error(-2021, "Order would immediately trigger.")
+            return super().handle(request)
+
+    fake = PassedStop()
+    adapter = _live_adapter(fake)
+    cid = _three_target_position(session, tenant.id, adapter, session_factory)
+    quantity = fake.algos[take_profit_id(cid, 0)]["quantity"]
+    fake.trigger(take_profit_id(cid, 0), price="66000", quantity=quantity)
+    sync_positions(session_factory, adapter)
+
+    position = _reload(session)
+    assert position.status == PositionStatus.CLOSED and position.close_reason == "BREAKEVEN"
+    assert position.remaining_quantity == 0
+    assert fake.orders[close_id(cid)]["reduceOnly"] == "true"
+    # Nothing is left working on the exchange.
+    assert all(a["algoStatus"] != "NEW" for a in fake.algos.values())
+
+
+def test_exchange_step_is_idempotent_after_a_lost_commit(
+    session: Session, session_factory: sessionmaker[Session], tenant
+) -> None:
+    fake = FakeLiveBinance()
+    adapter = _live_adapter(fake)
+    cid = _three_target_position(session, tenant.id, adapter, session_factory)
+    quantity = fake.algos[take_profit_id(cid, 0)]["quantity"]
+    fake.trigger(take_profit_id(cid, 0), price="66000", quantity=quantity)
+    # The previous pass placed the new stop but died before saving.
+    adapter.place_stop_loss(cid, "BTCUSDT", Side.LONG, D("65250"), algo_id=stepped_stop_id(cid, 1))
+    before = len(fake.posted("/fapi/v1/algoOrder"))
+    sync_positions(session_factory, adapter)
+    assert len(fake.posted("/fapi/v1/algoOrder")) == before
+    assert _reload(session).stop_loss == D("65250")
 
 
 def test_emergency_close_cancels_protection_and_closes_at_market(

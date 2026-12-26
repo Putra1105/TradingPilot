@@ -117,15 +117,15 @@ import { ModePanel } from './mode-panel';
           </label>
         }
 
-        <h3 class="sub">Setelah TP1 kena</h3>
+        <h3 class="sub">Setiap TP kena</h3>
         <label class="toggle">
-          <input type="checkbox" formControlName="move_stop_to_entry_after_tp1" />
+          <input type="checkbox" formControlName="step_stop_after_tp" />
           <span>
-            <strong>Geser SL ke entry (breakeven)</strong><br />
+            <strong>SL naik bertahap</strong><br />
             <span class="small muted">
-              Begitu TP1 kena, SL sisa posisi dipindah ke harga entry. Kalau harga lalu balik,
-              sisa posisi ditutup tanpa rugi ("Breakeven") dan untung TP1 tetap aman. Berlaku untuk
-              posisi yang dibuka setelah ini disimpan; posisi yang sudah jalan tidak berubah.
+              Posisi dibagi rata ke semua target (4 target = 25% per TP). TP1 kena → SL ke entry,
+              TP2 kena → SL ke TP1, TP3 kena → SL ke TP2, dan seterusnya. Berlaku untuk posisi yang
+              dibuka setelah ini disimpan; posisi yang sudah jalan tidak berubah.
             </span>
           </span>
         </label>
@@ -290,7 +290,7 @@ export class Settings {
     fixed_margin_usdt: ['10'],
     default_stop_loss_enabled: [false],
     default_stop_loss_pct: ['5'],
-    move_stop_to_entry_after_tp1: [false],
+    step_stop_after_tp: [true],
   });
 
   private readonly values = toSignal(
@@ -365,7 +365,7 @@ export class Settings {
     fixed_margin_usdt: 'Margin per trade',
     default_stop_loss_enabled: 'SL default',
     default_stop_loss_pct: 'Jarak SL default %',
-    move_stop_to_entry_after_tp1: 'SL ke entry setelah TP1',
+    step_stop_after_tp: 'SL naik bertahap',
   };
 
   constructor() {
@@ -430,7 +430,7 @@ export class Settings {
       ...(v.default_stop_loss_enabled
         ? { default_stop_loss_pct: String(v.default_stop_loss_pct).trim() }
         : {}),
-      move_stop_to_entry_after_tp1: v.move_stop_to_entry_after_tp1,
+      step_stop_after_tp: v.step_stop_after_tp,
     };
     this.saving.set(true);
     this.api.updateSettings(changes).subscribe({
@@ -524,7 +524,7 @@ export class Settings {
       fixed_margin_usdt: trimZeros(s.fixed_margin_usdt),
       default_stop_loss_enabled: s.default_stop_loss_enabled,
       default_stop_loss_pct: trimZeros(s.default_stop_loss_pct),
-      move_stop_to_entry_after_tp1: s.move_stop_to_entry_after_tp1,
+      step_stop_after_tp: s.step_stop_after_tp,
     });
   }
 

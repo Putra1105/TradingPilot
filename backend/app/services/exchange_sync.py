@@ -7,8 +7,10 @@ Run every monitor pass, per (tenant, exchange) that has working orders or open p
   orders exist (placing any that are missing, so a failed placement is retried), and turn
   the ones Binance executed into position fills at the real price and quantity.
 
-- breakeven: with the rule on, once TP1 filled the stop order is replaced by one at the
-  entry (its own client id, so the move is idempotent too).
+- stepped stop: with the rule on, every take profit that fills replaces the stop order by one
+  a level higher (entry, TP1, TP2, ...). Each level has its own client id, so the move is
+  idempotent too. If the price is already back past the new stop, the rest is closed at
+  market, which is what that stop would have done.
 - emergency_close: cancel working entries and protective orders and close what is left of
   every exchange position with a reduce-only MARKET order (the dashboard's emergency stop).
 
@@ -26,20 +28,23 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.models import Order, Position
 from app.domain.enums import OrderStatus, PositionStatus, Side
-from app.domain.positions import CloseReason, Fill, pnl
+from app.domain.positions import CloseReason, Fill, pnl, stepped_stop, stop_close_reason
 from app.exchange.base import ExchangeError
 from app.exchange.binance_testnet import (
+    BinanceRequestError,
     BinanceTestnetAdapter,
-    breakeven_stop_id,
     plan_take_profits,
-    stop_loss_id,
+    stepped_stop_id,
     take_profit_id,
 )
 from app.services.events import transition
 from app.services.execution import _open_position
-from app.services.positions import apply_fill, move_stop
+from app.services.positions import apply_fill, move_stop, stop_note
 
 logger = logging.getLogger(__name__)
+
+# Binance: the trigger price is already passed, so the conditional order is refused.
+WOULD_TRIGGER_NOW = -2021
 
 _WORKING = (OrderStatus.SUBMITTED, OrderStatus.PARTIALLY_FILLED)
 
@@ -202,8 +207,7 @@ def _sync_one(
                 )
                 remaining -= qty
 
-        moved = _stop_moved(position)
-        sl_id = breakeven_stop_id(cid) if moved else stop_loss_id(cid)
+        sl_id = stepped_stop_id(cid, _stop_level(position))
         sl = adapter.get_protective(sl_id, symbol)
         if sl is None and remaining > 0:
             adapter.place_stop_loss(cid, symbol, side, position.stop_loss, algo_id=sl_id)
@@ -212,7 +216,7 @@ def _sync_one(
             if qty > 0:
                 fills.append(
                     Fill(
-                        reason=CloseReason.BREAKEVEN if moved else CloseReason.STOP_LOSS,
+                        reason=stop_close_reason(side, position.entry_price, position.stop_loss),
                         price=sl.avg_price,
                         quantity=qty,
                         pnl=pnl(side, position.entry_price, sl.avg_price, qty),
@@ -222,18 +226,13 @@ def _sync_one(
         for fill in fills:
             apply_fill(session, position, fill, now)
 
+        level = position.take_profits_hit
         if (
             position.status == PositionStatus.OPEN
-            and position.move_stop_to_entry_after_tp1
-            and position.take_profits_hit > 0
-            and not _stop_moved(position)
+            and position.step_stop_after_tp
+            and level > _stop_level(position)
         ):
-            # Breakeven: replace the stop order by one at the entry, then record the move.
-            adapter.cancel_protective(stop_loss_id(cid))
-            adapter.place_stop_loss(
-                cid, symbol, side, position.entry_price, algo_id=breakeven_stop_id(cid)
-            )
-            move_stop(session, position, position.entry_price, "TP1 hit: stop moved to entry")
+            fills += _step_stop(session, adapter, position, cid, level, now)
         session.commit()
 
         if position.status == PositionStatus.CLOSED:
@@ -241,16 +240,62 @@ def _sync_one(
         return len(fills)
 
 
-def _stop_moved(position: Position) -> bool:
-    return position.initial_stop_loss is not None and position.stop_loss != (
-        position.initial_stop_loss
+def _stop_level(position: Position) -> int:
+    """Which stepped stop is in force: 0 the original, 1 the entry, 2 TP1, 3 TP2, ..."""
+    stop = position.stop_loss
+    if position.initial_stop_loss is None or stop == position.initial_stop_loss:
+        return 0
+    if stop == position.entry_price:
+        return 1
+    return [Decimal(tp) for tp in position.take_profits].index(stop) + 2
+
+
+def _step_stop(
+    session: Session,
+    adapter: BinanceTestnetAdapter,
+    position: Position,
+    cid: str,
+    level: int,
+    now: datetime,
+) -> list[Fill]:
+    """Replace the stop order by the one of this level. Returns a fill if it had to close."""
+    side = Side(position.side)
+    targets = tuple(Decimal(tp) for tp in position.take_profits)
+    new_stop = stepped_stop(position.entry_price, targets, level)
+    new_id = stepped_stop_id(cid, level)
+    passed = False
+    # Already there when an earlier pass placed it but could not save the move.
+    if adapter.get_protective(new_id, position.symbol) is None:
+        # Binance allows one close-position stop per side, so the old one goes first.
+        adapter.cancel_protective(stepped_stop_id(cid, _stop_level(position)))
+        try:
+            adapter.place_stop_loss(cid, position.symbol, side, new_stop, algo_id=new_id)
+        except BinanceRequestError as exc:
+            if exc.code != WOULD_TRIGGER_NOW:
+                raise
+            passed = True
+    move_stop(session, position, new_stop, stop_note(level))
+    if not passed:
+        return []
+
+    result = adapter.close_position_market(cid, position.symbol, side, position.remaining_quantity)
+    if result is None or result.filled_quantity <= 0 or result.avg_fill_price is None:
+        raise ExchangeError(f"stop of {cid} already passed, but the market close did not fill")
+    qty = min(result.filled_quantity, position.remaining_quantity)
+    fill = Fill(
+        reason=stop_close_reason(side, position.entry_price, new_stop),
+        price=result.avg_fill_price,
+        quantity=qty,
+        pnl=pnl(side, position.entry_price, result.avg_fill_price, qty),
     )
+    apply_fill(session, position, fill, now)
+    return [fill]
 
 
 def _cancel_all_protection(adapter: BinanceTestnetAdapter, cid: str, targets: int) -> None:
     """Remove the protective orders that did not trigger (nothing left to protect)."""
-    adapter.cancel_protective(stop_loss_id(cid))
-    adapter.cancel_protective(breakeven_stop_id(cid))
+    for level in range(max(targets, 1)):
+        adapter.cancel_protective(stepped_stop_id(cid, level))
     for index in range(targets):
         adapter.cancel_protective(take_profit_id(cid, index))
 

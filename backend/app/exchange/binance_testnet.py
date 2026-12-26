@@ -145,9 +145,11 @@ def close_id(client_order_id: str) -> str:
     return f"{client_order_id[:32]}-x"
 
 
-def breakeven_stop_id(client_order_id: str) -> str:
-    """Client id of the stop that replaces the original one at the entry (after TP1)."""
-    return f"{client_order_id[:32]}-be"
+def stepped_stop_id(client_order_id: str, level: int) -> str:
+    """Client id of the stop at a level: 0 the original, 1 the entry, 2 TP1, 3 TP2, ..."""
+    if level == 0:
+        return stop_loss_id(client_order_id)
+    return f"{client_order_id[:32]}-be" if level == 1 else f"{client_order_id[:32]}-s{level}"
 
 
 class BinanceTestnetAdapter(ExchangeAdapter):

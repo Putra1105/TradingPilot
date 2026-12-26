@@ -49,6 +49,8 @@ deploy/          install.sh (Linux VPS installer), systemd units, nginx sites, a
    Futures public mark prices (no API key) every `POSITION_POLL_SECONDS`.
    - The position is split equally across the take-profit targets. Each target hit closes
      its share at the target price.
+   - Stepped stop (setting "SL naik bertahap", on by default): TP1 moves the stop to the
+     entry, TP2 moves it to TP1, TP3 to TP2, and so on. Applies to new positions.
    - A stop-loss hit closes whatever is left at the stop price.
    - Realized PnL updates the paper balance, which sizes the next trade.
 

@@ -145,6 +145,7 @@ export const CLOSE_REASONS: Record<string, string> = {
   STOP_LOSS: 'Stop loss',
   LIQUIDATION: 'Likuidasi',
   BREAKEVEN: 'Breakeven',
+  TRAILING_STOP: 'SL naik (untung)',
   MANUAL_CLOSE: 'Ditutup manual',
 };
 

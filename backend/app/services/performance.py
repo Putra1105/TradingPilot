@@ -70,6 +70,7 @@ class SourceStats:
     take_profit_closes: int = 0
     stop_loss_closes: int = 0
     breakeven_closes: int = 0
+    trailing_stop_closes: int = 0
     liquidations: int = 0
     realized_pnl: Decimal = Decimal(0)
     unrealized_pnl: Decimal = Decimal(0)
@@ -105,6 +106,7 @@ class SourceStats:
             "take_profit_closes": self.take_profit_closes,
             "stop_loss_closes": self.stop_loss_closes,
             "breakeven_closes": self.breakeven_closes,
+            "trailing_stop_closes": self.trailing_stop_closes,
             "liquidations": self.liquidations,
             "realized_pnl": self.realized_pnl,
             "unrealized_pnl": self.unrealized_pnl,
@@ -172,6 +174,8 @@ def source_performance(session: Session, tenant_id: uuid.UUID) -> list[dict]:
             stats.stop_loss_closes += 1
         elif position.close_reason == "BREAKEVEN":
             stats.breakeven_closes += 1
+        elif position.close_reason == "TRAILING_STOP":
+            stats.trailing_stop_closes += 1
         elif position.close_reason == "LIQUIDATION":
             stats.liquidations += 1
         roe = pnl_pct(
