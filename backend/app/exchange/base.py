@@ -40,6 +40,9 @@ class OrderResult:
 class ExchangeAdapter(ABC):
     name: str
     is_live: bool
+    # True: the entry limit is the edge of the signal's zone that the price meets first.
+    # False: the middle of the zone.
+    enters_at_zone_edge: bool = False
 
     @abstractmethod
     def place_order(self, request: OrderRequest) -> OrderResult:

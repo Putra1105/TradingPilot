@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     # A testnet entry order that has not filled after this long is cancelled.
     testnet_entry_timeout_seconds: int = Field(default=3600, ge=60, le=7 * 86400)
 
+    # A paper entry whose zone the market does not reach within this time is cancelled.
+    paper_entry_timeout_seconds: int = Field(default=86400, ge=60, le=7 * 86400)
+
     paper_starting_balance_usdt: Decimal = Field(default=Decimal("10000"), gt=0)
     # Only technical bounds: the trader chooses the style; the dashboard warns on risky values.
     risk_per_trade_pct: Decimal = Field(default=Decimal("1"), gt=0, le=100)

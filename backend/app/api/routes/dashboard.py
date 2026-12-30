@@ -27,9 +27,10 @@ from app.core.status import (
     MONITOR_HEARTBEAT_KEY,
     seen_chats_key,
 )
-from app.db.models import Position, Signal, SignalSource, TradeEvent
-from app.domain.enums import PositionStatus, Side, SourceKind
+from app.db.models import Order, Position, Signal, SignalSource, TradeEvent
+from app.domain.enums import OrderStatus, PositionStatus, Side, SourceKind
 from app.domain.positions import initial_margin, liquidation_price, pnl_pct, unrealized_pnl
+from app.exchange.paper import PaperExchangeAdapter
 from app.schemas.api import TradeEventOut
 from app.schemas.dashboard import (
     CandidateChatOut,
@@ -43,6 +44,7 @@ from app.schemas.dashboard import (
     SourcePerformanceOut,
     SourceUpdate,
     SummaryOut,
+    WaitingEntryOut,
     settings_payload,
 )
 from app.services.account import (
@@ -51,6 +53,7 @@ from app.services.account import (
     open_positions,
     realized_pnl_total,
     update_settings,
+    waiting_entry_margin,
 )
 from app.services.performance import initial_risk, r_multiple, source_performance
 
@@ -167,7 +170,7 @@ def summary(db: DbSession, tenant_id: TenantId, settings: AppSettings, redis: Re
             balance + unrealized - row.paper_starting_balance, row.paper_starting_balance
         ),
         margin_in_use=used,
-        available_margin=balance - used,
+        available_margin=balance - used - waiting_entry_margin(db, tenant_id),
         open_positions=len(opened),
         closed_positions=len(closed_pnls),
         wins=wins,
@@ -205,6 +208,49 @@ def list_positions(
         _position_out(p, sid, names.get(sid), default_sl)
         for p, sid, default_sl in db.execute(stmt.order_by(order).limit(limit))
     ]
+
+
+@router.get("/entries/waiting", response_model=list[WaitingEntryOut])
+def list_waiting_entries(
+    db: DbSession, tenant_id: TenantId, settings: AppSettings
+) -> list[WaitingEntryOut]:
+    """Entry orders that wait for the market price to reach them, newest first."""
+    rows = db.execute(
+        select(Order, Signal)
+        .join(Signal, Signal.id == Order.signal_id)
+        .where(
+            Order.tenant_id == tenant_id,
+            Order.status.in_((OrderStatus.SUBMITTED, OrderStatus.PARTIALLY_FILLED)),
+        )
+        .order_by(Order.created_at.desc())
+    ).all()
+    names = _source_names(db, tenant_id)
+    out = []
+    for order, signal in rows:
+        paper = order.exchange == PaperExchangeAdapter.name
+        seconds = (
+            settings.paper_entry_timeout_seconds
+            if paper
+            else settings.testnet_entry_timeout_seconds
+        )
+        out.append(
+            WaitingEntryOut(
+                id=order.id,
+                source_name=names.get(signal.source_id),
+                symbol=order.symbol,
+                side=order.side,
+                leverage=order.leverage,
+                is_live=not order.is_paper,
+                entry_low=signal.entry_low,
+                entry_high=signal.entry_high,
+                price=order.price,
+                stop_loss=order.stop_loss,
+                take_profits=[Decimal(tp) for tp in order.take_profits],
+                created_at=order.created_at,
+                expires_at=order.created_at + timedelta(seconds=seconds),
+            )
+        )
+    return out
 
 
 @router.get("/positions/{position_id}", response_model=PositionDetailOut)

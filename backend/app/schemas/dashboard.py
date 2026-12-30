@@ -115,6 +115,24 @@ class PositionOut(_ReadModel):
     closed_at: datetime | None
 
 
+class WaitingEntryOut(BaseModel):
+    """An entry order that has not filled yet."""
+
+    id: uuid.UUID
+    source_name: str | None
+    symbol: str
+    side: str
+    leverage: int
+    is_live: bool
+    entry_low: Money | None
+    entry_high: Money | None
+    price: Money | None
+    stop_loss: Money
+    take_profits: list[Money]
+    created_at: datetime
+    expires_at: datetime
+
+
 class PositionDetailOut(PositionOut):
     events: list[TradeEventOut]
 
@@ -183,6 +201,8 @@ class SourcePerformanceOut(BaseModel):
     non_signals: int  # announcements, teasers, chat: not trade signals
     signals: int
     executed: int
+    waiting_entries: int  # accepted, the price has not reached the zone yet
+    unfilled_entries: int  # cancelled without a fill
     invalid_signals: int  # real signals that were broken or ambiguous (the group's fault)
     blocked_by_limits: int  # real signals stopped by the trader's own limits
     invalid_pct: Money | None

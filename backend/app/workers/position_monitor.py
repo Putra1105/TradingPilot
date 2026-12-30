@@ -1,4 +1,4 @@
-"""Poll mark prices and close paper positions at stop loss / take profit; keep exchange
+"""Poll mark prices: fill waiting paper entries, close paper positions at SL / TP; keep exchange
 (TESTNET and REAL) orders and positions in step with Binance; run emergency stops.
 
 Run with:  python -m app.workers.position_monitor
@@ -26,6 +26,7 @@ from app.domain.enums import OrderStatus, PositionStatus
 from app.exchange.binance_testnet import BinanceLiveAdapter, BinanceTestnetAdapter
 from app.exchange.market_data import BinanceFuturesMarketData
 from app.services.exchange_sync import emergency_close, reconcile_entries, sync_positions
+from app.services.paper_entries import fill_paper_entries
 from app.services.positions import monitor_open_positions
 from app.services.trading_mode import (
     EMERGENCY_QUEUE_KEY,
@@ -131,6 +132,7 @@ def run() -> None:
     interval = settings.position_poll_seconds
     adapters = ExchangeAdapters(settings, get_secret_box())
     entry_timeout = timedelta(seconds=settings.testnet_entry_timeout_seconds)
+    paper_entry_timeout = timedelta(seconds=settings.paper_entry_timeout_seconds)
     logger.info("position monitor started (poll every %ss, Binance public mark price)", interval)
 
     while True:
@@ -141,6 +143,7 @@ def run() -> None:
             logger.exception("emergency stop pass failed; retrying next interval")
         try:
             sync_exchanges(session_factory, adapters, entry_timeout)
+            fill_paper_entries(session_factory, market_data, paper_entry_timeout)
             monitor_open_positions(session_factory, market_data)
         except Exception:
             logger.exception("monitor pass failed; retrying next interval")

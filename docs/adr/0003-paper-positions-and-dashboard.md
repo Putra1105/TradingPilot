@@ -24,6 +24,7 @@ nothing happened. No position was tracked and no stop loss or take profit ever t
    behind a `MarketDataProvider` interface. Public data needs no key and gives no account
    access, so paper-only mode is unaffected. Mark price is what Binance uses for
    liquidation, and it is the usual stop trigger.
+   Entries follow the market price too since ADR 0010.
 5. **A separate position-monitor process** polls every `POSITION_POLL_SECONDS` (default 3).
    One price sample cannot be past both the stop and a target, so a single sample is never
    ambiguous. A wick shorter than one interval can be missed.

@@ -20,7 +20,7 @@ def test_process_message_ingests_and_executes(
     session_factory: sessionmaker[Session], session: Session, tenant: Tenant
 ) -> None:
     outcome = process_message(
-        session_factory, make_message(tenant.id), PaperExchangeAdapter(), SETTINGS
+        session_factory, make_message(tenant.id), PaperExchangeAdapter(instant_fill=True), SETTINGS
     )
     assert outcome is IngestionOutcome.ACCEPTED
     order = session.scalar(select(Order))

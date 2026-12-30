@@ -39,7 +39,7 @@ def _open_btc_long(session: Session, tenant: Tenant, message_id: str = "1") -> P
         session,
         tenant_id=tenant.id,
         signal_id=result.signal_id,  # type: ignore[arg-type]
-        adapter=PaperExchangeAdapter(),
+        adapter=PaperExchangeAdapter(instant_fill=True),
         context=CONTEXT,
     )
     position = session.scalar(select(Position).where(Position.signal_id == result.signal_id))

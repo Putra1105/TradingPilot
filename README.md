@@ -45,7 +45,10 @@ deploy/          install.sh (Linux VPS installer), systemd units, nginx sites, a
 6. Execution commits a PENDING order before calling the exchange, using a deterministic
    `client_order_id` (one order per signal), then records SUBMITTED/FILLED. Every state
    change writes a `trade_events` row.
-7. A filled order opens a paper **position**. The position monitor polls Binance USD-M
+7. A paper entry waits until the real mark price reaches the signal's zone, then fills at that
+   price (ADR 0010). It is cancelled when the price is already past the stop, or after
+   `PAPER_ENTRY_TIMEOUT_SECONDS` (24 hours). A filled order opens a paper **position**. The
+   position monitor polls Binance USD-M
    Futures public mark prices (no API key) every `POSITION_POLL_SECONDS`.
    - The position is split equally across the take-profit targets. Each target hit closes
      its share at the target price.
@@ -314,7 +317,7 @@ dashboard is then at http://localhost:8080 on Windows too.
 
 ## Known gaps
 
-- Entry fills instantly at the signal's entry price. Exits fill exactly at the SL/TP level.
+- Entry fills at the mark price once it reaches the signal's zone. Exits fill exactly at the SL/TP level.
   No fees, slippage or funding are applied.
 - Prices are polled, so a wick that touches a level and reverses within one poll interval
   is missed. Liquidation is only estimated (risk check `STOP_BEYOND_LIQUIDATION`).

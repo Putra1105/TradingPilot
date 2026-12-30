@@ -13,8 +13,8 @@ from decimal import ROUND_HALF_UP, Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models import Position, Signal, SignalSource
-from app.domain.enums import PositionStatus, Side, SignalStatus
+from app.db.models import Order, Position, Signal, SignalSource
+from app.domain.enums import OrderStatus, PositionStatus, Side, SignalStatus
 from app.domain.positions import initial_margin, pnl_pct, unrealized_pnl
 
 # Messages that are not trade signals: result announcements ("Target 4 hit"), locked VIP
@@ -60,6 +60,8 @@ class SourceStats:
     non_signals: int = 0
     signals: int = 0
     executed: int = 0
+    waiting_entries: int = 0
+    unfilled_entries: int = 0
     invalid_signals: int = 0
     blocked_by_limits: int = 0
     rejection_reasons: Counter = field(default_factory=Counter)
@@ -94,6 +96,8 @@ class SourceStats:
             "non_signals": self.non_signals,
             "signals": self.signals,
             "executed": self.executed,
+            "waiting_entries": self.waiting_entries,
+            "unfilled_entries": self.unfilled_entries,
             "invalid_signals": self.invalid_signals,
             "blocked_by_limits": self.blocked_by_limits,
             "invalid_pct": pnl_pct(Decimal(self.invalid_signals), Decimal(self.signals)),
@@ -143,6 +147,19 @@ def source_performance(session: Session, tenant_id: uuid.UUID) -> list[dict]:
                 stats.blocked_by_limits += 1
             elif status == SignalStatus.REJECTED:
                 stats.invalid_signals += 1
+
+    for source_id, status in session.execute(
+        select(Signal.source_id, Order.status)
+        .join(Order, Order.signal_id == Signal.id)
+        .where(Order.tenant_id == tenant_id, Order.filled_quantity == 0)
+    ):
+        stats = sources.get(source_id)
+        if stats is None:
+            continue
+        if status == OrderStatus.SUBMITTED:
+            stats.waiting_entries += 1
+        elif status == OrderStatus.CANCELLED:
+            stats.unfilled_entries += 1
 
     rows = session.execute(
         select(Position, Signal.source_id)

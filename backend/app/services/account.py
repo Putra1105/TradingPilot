@@ -11,9 +11,10 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
-from app.db.models import Position, TenantSettings, TradeEvent
-from app.domain.enums import PositionStatus
+from app.db.models import Order, Position, TenantSettings, TradeEvent
+from app.domain.enums import OrderStatus, PositionStatus
 from app.domain.risk import RiskLimits
+from app.exchange.paper import PaperExchangeAdapter
 
 EDITABLE_FIELDS = (
     "paper_starting_balance",
@@ -174,6 +175,20 @@ def margin_in_use(positions: list[Position]) -> Decimal:
     return sum((p.remaining_quantity * p.entry_price / p.leverage for p in positions), Decimal(0))
 
 
+def waiting_entry_margin(session: Session, tenant_id: uuid.UUID) -> Decimal:
+    """Margin reserved by paper entries that wait for the price to reach their zone."""
+    orders = session.scalars(
+        select(Order).where(
+            Order.tenant_id == tenant_id,
+            Order.exchange == PaperExchangeAdapter.name,
+            Order.status == OrderStatus.SUBMITTED,
+        )
+    )
+    return sum(
+        (o.quantity * o.price / o.leverage for o in orders if o.price is not None), Decimal(0)
+    )
+
+
 def load_trading_context(
     session: Session,
     tenant_id: uuid.UUID,
@@ -232,7 +247,9 @@ def load_trading_context(
     return TradingContext(
         limits=limits,
         balance=balance,
-        available_margin=balance - margin_in_use(open_positions(session, tenant_id)),
+        available_margin=balance
+        - margin_in_use(open_positions(session, tenant_id))
+        - waiting_entry_margin(session, tenant_id),
         max_signal_age=max_age,
         default_stop_loss_pct=default_stop,
         mode=mode,

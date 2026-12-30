@@ -2,7 +2,7 @@ import { Component, inject, signal } from '@angular/core';
 
 import { Api } from '../api';
 import { dateTime, duration, errorText, money, pct, pnlClass, poll, price, signed } from '../format';
-import { Position } from '../models';
+import { Position, WaitingEntry } from '../models';
 import { PositionDetailView } from './position-detail';
 
 @Component({
@@ -75,16 +75,52 @@ import { PositionDetailView } from './position-detail';
           </table>
         </div>
       } @else if (loaded()) {
-        <div class="empty">Tidak ada posisi terbuka. Posisi muncul di sini begitu sinyal dieksekusi.</div>
+        <div class="empty">Tidak ada posisi terbuka. Posisi muncul di sini begitu harga masuk zona entry.</div>
       } @else {
         <div class="empty">Memuat…</div>
       }
     </div>
+
+    @if (waiting().length) {
+      <div class="card">
+        <h2>Menunggu harga masuk zona</h2>
+        <p class="muted small">
+          Order ini belum jadi posisi. Order batal kalau harga sudah melewati SL atau waktunya habis.
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Simbol</th><th>Grup</th><th>Arah</th><th class="num">Zona entry</th>
+                <th class="num">Terisi mulai</th><th class="num">SL</th><th class="num">TP1</th>
+                <th>Menunggu</th><th>Batal otomatis</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (w of waiting(); track w.id) {
+                <tr>
+                  <td><strong>{{ w.symbol }}</strong> <span class="muted small">{{ w.leverage }}x</span>@if (w.is_live) { <span class="badge bad">REAL</span> }</td>
+                  <td class="small group">{{ w.source_name ?? '–' }}</td>
+                  <td><span class="badge" [class.long]="w.side === 'LONG'" [class.short]="w.side === 'SHORT'">{{ w.side }}</span></td>
+                  <td class="num">{{ price(w.entry_low) }}@if (w.entry_high !== w.entry_low) { – {{ price(w.entry_high) }} }</td>
+                  <td class="num">{{ w.side === 'LONG' ? '≤' : '≥' }} {{ price(w.price) }}</td>
+                  <td class="num">{{ price(w.stop_loss) }}</td>
+                  <td class="num">{{ price(w.take_profits[0]) }}</td>
+                  <td>{{ duration(w.created_at, null) }}</td>
+                  <td>{{ dateTime(w.expires_at) }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    }
   `,
 })
 export class OpenPositions {
   private readonly api = inject(Api);
   protected readonly positions = signal<Position[]>([]);
+  protected readonly waiting = signal<WaitingEntry[]>([]);
   protected readonly loaded = signal(false);
   protected readonly error = signal('');
   protected readonly selected = signal<string | null>(null);
@@ -106,6 +142,10 @@ export class OpenPositions {
   }
 
   private load(): void {
+    this.api.waitingEntries().subscribe({
+      next: (w) => this.waiting.set(w),
+      error: (e) => this.error.set(errorText(e)),
+    });
     this.api.positions('OPEN').subscribe({
       next: (p) => {
         this.positions.set(p);

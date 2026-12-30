@@ -119,12 +119,15 @@ def _create_pending_order(
         session.commit()
         return None
 
+    parsed = _parsed_from_signal(signal)
     try:
         plan = build_trade_plan(
-            _parsed_from_signal(signal),
+            parsed,
             context.limits,
             context.balance,
             context.available_margin,
+            # The worst price the entry can fill at, so the risk never exceeds the plan.
+            entry_price=parsed.near_entry if adapter.enters_at_zone_edge else None,
         )
     except RiskViolation as exc:
         transition(session, signal, SignalStatus.FAILED, {"code": exc.code, "detail": exc.detail})

@@ -374,7 +374,7 @@ def test_real_entry_is_marked_live_and_kept_out_of_paper(session: Session, tenan
         session,
         tenant_id=tenant.id,
         signal_id=_signal(session, tenant.id),
-        adapter=FakeLive(),
+        adapter=FakeLive(instant_fill=True),
         context=replace(context, limits=replace(context.limits, fixed_margin_usdt=D("10"))),
     )
     assert order is not None and order.is_paper is False and order.exchange == "binance-live"
@@ -390,7 +390,11 @@ def test_real_entry_above_margin_cap_is_refused(session: Session, tenant) -> Non
     tight = replace(REAL_CONTEXT, live_guard=replace(GUARD, max_margin_usdt=D("1")))
     signal_id = _signal(session, tenant.id)
     order = execute_signal(
-        session, tenant_id=tenant.id, signal_id=signal_id, adapter=FakeLive(), context=tight
+        session,
+        tenant_id=tenant.id,
+        signal_id=signal_id,
+        adapter=FakeLive(instant_fill=True),
+        context=tight,
     )
     assert order is None
     signal = session.get(Signal, signal_id)
@@ -404,7 +408,7 @@ def test_live_adapter_with_paper_context_never_trades(session: Session, tenant) 
             session,
             tenant_id=tenant.id,
             signal_id=_signal(session, tenant.id),
-            adapter=FakeLive(),
+            adapter=FakeLive(instant_fill=True),
             context=CONTEXT,
         )
     assert session.scalar(select(Order)) is None
@@ -442,7 +446,7 @@ def test_resolver_real_uses_the_binance_balance(
 
     def live_factory(key: str, secret: str) -> FakeLive:
         built.append((key, secret))
-        return FakeLive()
+        return FakeLive(instant_fill=True)
 
     resolver = TargetResolver(
         LIVE_SETTINGS,

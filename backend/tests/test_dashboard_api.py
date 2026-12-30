@@ -77,7 +77,7 @@ def _open_position(session: Session, tenant: Tenant, message_id: str = "1") -> P
         session,
         tenant_id=tenant.id,
         signal_id=result.signal_id,  # type: ignore[arg-type]
-        adapter=PaperExchangeAdapter(),
+        adapter=PaperExchangeAdapter(instant_fill=True),
         context=CONTEXT,
     )
     position = session.scalar(select(Position).where(Position.signal_id == result.signal_id))
@@ -373,3 +373,21 @@ def test_step_stop_setting(client: TestClient, tenant: Tenant) -> None:
     assert saved["step_stop_after_tp"] is False
     bad = {"step_stop_after_tp": "maybe"}
     assert client.put("/api/v1/settings", headers=headers, json=bad).status_code == 422
+
+
+def test_waiting_entries_are_listed_per_tenant(
+    client: TestClient, session: Session, tenant: Tenant, other_tenant: Tenant
+) -> None:
+    result = ingest_message(session, make_message(tenant.id), INGESTION_CONFIG)
+    session.commit()
+    execute_signal(
+        session,
+        tenant_id=tenant.id,
+        signal_id=result.signal_id,  # type: ignore[arg-type]
+        adapter=PaperExchangeAdapter(),
+        context=CONTEXT,
+    )
+    [entry] = client.get("/api/v1/entries/waiting", headers=_headers(tenant)).json()
+    assert entry["symbol"] == "BTCUSDT" and D(entry["price"]) == D("65500")
+    assert D(entry["entry_low"]) == D("65000") and entry["is_live"] is False
+    assert client.get("/api/v1/entries/waiting", headers=_headers(other_tenant)).json() == []

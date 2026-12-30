@@ -77,6 +77,22 @@ export interface Position {
   closed_at: string | null;
 }
 
+export interface WaitingEntry {
+  id: string;
+  source_name: string | null;
+  symbol: string;
+  side: 'LONG' | 'SHORT';
+  leverage: number;
+  is_live: boolean;
+  entry_low: Decimal | null;
+  entry_high: Decimal | null;
+  price: Decimal | null;
+  stop_loss: Decimal;
+  take_profits: Decimal[];
+  created_at: string;
+  expires_at: string;
+}
+
 export interface PositionDetail extends Position {
   events: TradeEvent[];
 }
@@ -169,6 +185,8 @@ export interface SourcePerformance {
   non_signals: number;
   signals: number;
   executed: number;
+  waiting_entries: number;
+  unfilled_entries: number;
   invalid_signals: number;
   blocked_by_limits: number;
   invalid_pct: Decimal | null;

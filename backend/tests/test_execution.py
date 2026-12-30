@@ -37,7 +37,7 @@ class ScriptedAdapter(ExchangeAdapter):
     def __init__(self, *errors: Exception) -> None:
         self.errors = list(errors)
         self.calls: list[str] = []
-        self.paper = PaperExchangeAdapter()
+        self.paper = PaperExchangeAdapter(instant_fill=True)
 
     def place_order(self, request: OrderRequest) -> OrderResult:
         self.calls.append(request.client_order_id)
@@ -90,7 +90,7 @@ def _order_states(session: Session, order_id: uuid.UUID) -> list[str]:
 
 def test_executes_accepted_signal(session: Session, tenant: Tenant) -> None:
     signal_id = _accepted_signal(session, tenant)
-    order = _execute(session, tenant.id, signal_id, PaperExchangeAdapter())
+    order = _execute(session, tenant.id, signal_id, PaperExchangeAdapter(instant_fill=True))
 
     assert order is not None
     assert order.status == OrderStatus.FILLED
@@ -146,7 +146,9 @@ def test_exchange_error_fails_order_and_signal(session: Session, tenant: Tenant)
 
 def test_risk_recheck_at_execution_fails_signal(session: Session, tenant: Tenant) -> None:
     signal_id = _accepted_signal(session, tenant)
-    order = _execute(session, tenant.id, signal_id, PaperExchangeAdapter(), balance=Decimal(0))
+    order = _execute(
+        session, tenant.id, signal_id, PaperExchangeAdapter(instant_fill=True), balance=Decimal(0)
+    )
 
     assert order is None
     signal = session.get(Signal, signal_id)
@@ -166,7 +168,7 @@ def test_other_tenant_cannot_execute(
 ) -> None:
     signal_id = _accepted_signal(session, tenant)
     with pytest.raises(SignalNotFound):
-        _execute(session, other_tenant.id, signal_id, PaperExchangeAdapter())
+        _execute(session, other_tenant.id, signal_id, PaperExchangeAdapter(instant_fill=True))
 
 
 def test_rejected_signal_is_not_executable(session: Session, tenant: Tenant) -> None:
@@ -176,7 +178,7 @@ def test_rejected_signal_is_not_executable(session: Session, tenant: Tenant) -> 
     session.commit()
     assert result.signal_id is not None
     with pytest.raises(SignalNotExecutable):
-        _execute(session, tenant.id, result.signal_id, PaperExchangeAdapter())
+        _execute(session, tenant.id, result.signal_id, PaperExchangeAdapter(instant_fill=True))
 
 
 def test_stale_signal_is_not_opened(session: Session, tenant: Tenant) -> None:

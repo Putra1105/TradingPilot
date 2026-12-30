@@ -86,6 +86,8 @@ type SortKey = 'realized_pnl' | 'avg_r' | 'win_rate_pct' | 'closed_trades' | 'in
               </div>
               <div class="muted">
                 Sinyal: {{ g.signals }} · {{ g.executed }} dieksekusi ·
+                @if (g.waiting_entries) { {{ g.waiting_entries }} menunggu harga · }
+                @if (g.unfilled_entries) { {{ g.unfilled_entries }} tidak terisi · }
                 <span [class.loss]="g.invalid_signals > 0">{{ g.invalid_signals }} rusak/ambigu</span>
                 @if (g.invalid_pct !== null && g.signals) {
                   ({{ money(g.invalid_pct, 0) }}%)
@@ -113,8 +115,9 @@ type SortKey = 'realized_pnl' | 'avg_r' | 'win_rate_pct' | 'closed_trades' | 'in
         }
       </div>
       <p class="muted small note">
-        Catatan: angka paper trading. Entry terisi di harga sinyal dan exit tepat di level TP/SL
-        (tanpa biaya, slippage, funding), jadi hasil nyata biasanya sedikit lebih buruk. Butuh
+        Catatan: angka paper trading. Entry terisi di harga pasar saat masuk zona (trade sebelum
+        30 Des 2026 masih memakai harga sinyal). Exit tepat di level TP/SL tanpa biaya, slippage, dan
+        funding, jadi hasil nyata biasanya sedikit lebih buruk. Butuh
         cukup banyak trade (idealnya 30+) per grup sebelum kesimpulannya bisa dipercaya.
       </p>
     } @else if (loaded()) {

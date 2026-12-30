@@ -36,7 +36,7 @@ def executed_signal_id(session: Session, tenant: Tenant) -> uuid.UUID:
         session,
         tenant_id=tenant.id,
         signal_id=result.signal_id,
-        adapter=PaperExchangeAdapter(),
+        adapter=PaperExchangeAdapter(instant_fill=True),
         context=CONTEXT,
     )
     return result.signal_id

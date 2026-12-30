@@ -20,6 +20,7 @@ import {
   TelegramStatus,
   TradeEvent,
   TradingSettings,
+  WaitingEntry,
 } from './models';
 
 const CONN = '/api/v1/connections';
@@ -62,6 +63,10 @@ export class Api {
       params = params.set('source_id', sourceId);
     }
     return this.http.get<Position[]>('/api/v1/positions', { params });
+  }
+
+  waitingEntries(): Observable<WaitingEntry[]> {
+    return this.http.get<WaitingEntry[]>('/api/v1/entries/waiting');
   }
 
   performance(): Observable<SourcePerformance[]> {

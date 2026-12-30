@@ -20,14 +20,14 @@ def _request(client_order_id: str = "tp-1", quantity: str = "0.5") -> OrderReque
 
 
 def test_fills_at_limit_price() -> None:
-    result = PaperExchangeAdapter().place_order(_request())
+    result = PaperExchangeAdapter(instant_fill=True).place_order(_request())
     assert result.status is OrderStatus.FILLED
     assert result.filled_quantity == Decimal("0.5")
     assert result.avg_fill_price == Decimal("65000")
 
 
 def test_idempotent_on_client_order_id() -> None:
-    adapter = PaperExchangeAdapter()
+    adapter = PaperExchangeAdapter(instant_fill=True)
     first = adapter.place_order(_request())
     second = adapter.place_order(_request())
     assert first == second
@@ -35,5 +35,5 @@ def test_idempotent_on_client_order_id() -> None:
 
 
 def test_rejects_zero_quantity() -> None:
-    result = PaperExchangeAdapter().place_order(_request(quantity="0"))
+    result = PaperExchangeAdapter(instant_fill=True).place_order(_request(quantity="0"))
     assert result.status is OrderStatus.REJECTED

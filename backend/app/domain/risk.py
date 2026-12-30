@@ -88,9 +88,12 @@ def build_trade_plan(
     limits: RiskLimits,
     balance: Decimal,
     available_margin: Decimal | None = None,
+    entry_price: Decimal | None = None,
 ) -> TradePlan:
-    """Size a position. balance sets the risk budget; available_margin (balance minus margin
-    held by open positions) caps the margin. It defaults to the whole balance."""
+    """Size a position at entry_price (default: the middle of the signal's zone).
+
+    balance sets the risk budget; available_margin (balance minus margin held by open
+    positions) caps the margin. It defaults to the whole balance."""
     if balance <= 0:
         raise RiskViolation("INSUFFICIENT_BALANCE", "account balance must be positive")
     if (
@@ -113,7 +116,7 @@ def build_trade_plan(
             "LEVERAGE_EXCEEDED", f"leverage {leverage}x is outside 1..{limits.max_leverage}x"
         )
 
-    entry = signal.entry_price
+    entry = signal.entry_price if entry_price is None else entry_price
     stop_distance = abs(entry - signal.stop_loss)
     stop_distance_pct = stop_distance / entry * HUNDRED
     if limits.enforce and stop_distance_pct > limits.max_stop_loss_distance_pct:
