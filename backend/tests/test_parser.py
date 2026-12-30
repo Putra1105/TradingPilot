@@ -265,3 +265,76 @@ def test_short_buy_zone_variant() -> None:
     assert signal.side is Side.SHORT
     assert (signal.entry_low, signal.entry_high) == (Decimal("150"), Decimal("155"))
     assert signal.take_profits == (Decimal("145"), Decimal("140"))
+
+
+GROUP_SIGNAL = """{symbol}
+
+#SHORT
+
+ENTRY: 5.30
+LEVERAGE: ISOLATED 10X - 75X
+TARGETS:
+1) 5.15
+2) 5.00
+
+{stop}"""
+
+
+def _group_signal(symbol: str = "#ILV/USDT", stop: str = "STOPLOSS: 5.80") -> str:
+    return GROUP_SIGNAL.format(symbol=symbol, stop=stop)
+
+
+@pytest.mark.parametrize(
+    ("symbol", "expected"),
+    [
+        ("#AGT USDT ", "AGTUSDT"),
+        ("#AGT / USDT", "AGTUSDT"),
+        ("#1000RATS USDT", "1000RATSUSDT"),
+        ("#NEAR/USDT ", "NEARUSDT"),  # the coin, not the word "near"
+        ("#NEAR USDT", "NEARUSDT"),
+        ("#NEARUSDT", "NEARUSDT"),
+    ],
+)
+def test_symbol_spellings(symbol: str, expected: str) -> None:
+    signal = parse_signal(_group_signal(symbol))
+    assert signal.symbol == expected
+    assert signal.entry_low == signal.entry_high == Decimal("5.30")
+    assert signal.stop_loss == Decimal("5.80")
+
+
+@pytest.mark.parametrize(
+    ("symbol", "code"),
+    [
+        ("AGT USDT", "NO_SYMBOL"),  # no hashtag
+        ("#AGT\nUSDT", "NO_SYMBOL"),
+        ("#SHORT USDT", "NO_SYMBOL"),
+        ("#AGT USDT #BTC/USDT", "MULTIPLE_SYMBOLS"),
+    ],
+)
+def test_unclear_symbol_is_still_rejected(symbol: str, code: str) -> None:
+    with pytest.raises(SignalParseError) as error:
+        parse_signal(_group_signal(symbol))
+    assert error.value.code == code
+
+
+def test_amount_in_usdt_is_not_a_second_symbol() -> None:
+    assert parse_signal(_group_signal() + "\nWe made $10K USDT").symbol == "ILVUSDT"
+
+
+def test_stop_loss_without_colon() -> None:
+    assert parse_signal(_group_signal(stop="STOPLOSS 5.80")).stop_loss == Decimal("5.80")
+    assert parse_signal(_group_signal(stop="SL 5.80")).stop_loss == Decimal("5.80")
+
+
+@pytest.mark.parametrize("stop", ["STOPLOSS 5.80 or 5.90", "SL 5.80 5.90", "STOPLOSS at 5.80"])
+def test_unclear_stop_loss_is_rejected_even_with_a_default(stop: str) -> None:
+    with pytest.raises(SignalParseError) as error:
+        parse_signal(_group_signal(stop=stop), default_stop_loss_pct=Decimal("5"))
+    assert error.value.code == "NO_STOP_LOSS"
+
+
+def test_garbled_leverage_is_not_guessed() -> None:
+    text = _group_signal().replace("10X - 75X", "1P0Z")
+    with pytest.raises(SignalParseError) as error:
+        parse_signal(text)
+    assert error.value.code == "INVALID_LEVERAGE"

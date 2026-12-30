@@ -12,7 +12,10 @@ leading emojis or bullets are ignored, one field per line):
     Leverage: 10x               (optional; "Cross 10x" / "Isolated 10x" also accepted)
 
 Also read: an entry written as "Entry around 2" / "Add more around $2", and targets listed
-one per line under a bare "Target" heading. A signal without a stop loss is rejected
+one per line under a bare "Target" heading, a hashtag symbol written with a space
+("#AGT USDT"), and a stop loss without a colon ("STOPLOSS 4.228").
+
+A signal without a stop loss is rejected
 unless the caller passes default_stop_loss_pct; the stop is then placed that far from the
 entry and the signal is marked stop_loss_is_default.
 """
@@ -35,6 +38,10 @@ class SignalParseError(Exception):
 
 
 _SYMBOL_RE = re.compile(r"(?<![A-Z0-9])[#$]?([A-Z0-9]{1,15})/?USDT(?![A-Z0-9])")
+# "#AGT USDT", "#AGT / USDT". The hashtag is required: "100K USDT" in a text is no symbol.
+_SPACED_SYMBOL_RE = re.compile(
+    r"#(?!(?:LONG|SHORT|BUY|SELL)\b)([A-Z0-9]{1,15})[ \t]*/?[ \t]*USDT(?![A-Z0-9])"
+)
 _LONG_RE = re.compile(r"\b(?:LONG|BUY)\b")
 _SHORT_RE = re.compile(r"\b(?:SHORT|SELL)\b")
 
@@ -43,10 +50,13 @@ _ENTRY_RE = re.compile(
     r"^(?:ENTRY(?:\s*(?:ZONE|PRICE|POINT))?|EP|(?:(?:BUY|SELL|LONG|SHORT)\s+)?ZONE)\s*[:=\-]\s*(.*)$"
 )
 _STOP_RE = re.compile(r"^(?:SL|STOP[\s_-]*LOSS|STOP)\s*[:=\-]\s*(.*)$")
+# "STOPLOSS 4.228": no colon, but nothing else than one price on the line.
+_STOP_BARE_RE = re.compile(r"^(?:SL|STOP[\s_-]*LOSS)\s+(\d+(?:\.\d+)?)$")
+_STOP_KEYWORD_RE = re.compile(r"^(?:SL|STOP[\s_-]*LOSS)\b")
 _TP_RE = re.compile(r"^(?:TP|TAKE[\s_-]*PROFIT|TARGET)S?\s*\d{0,2}\s*[:=\-.)]\s*(.*)$")
-# "Entry around 2", "Add more around $2", "Buy near 2.1"
+# "Entry around 2", "Add more around $2", "Buy near 2.1". Not the coin: "#NEAR/USDT".
 _ENTRY_AROUND_RE = re.compile(
-    r"^(?:(?:ADD\s+MORE|ENTRY|ENTER|BUY|SELL|LONG|SHORT)\s+)?(?:AROUND|NEAR)\b\s*[:=\-]?\s*(.*)$"
+    r"^(?:(?:ADD\s+MORE|ENTRY|ENTER|BUY|SELL|LONG|SHORT)\s+)?(?:AROUND|NEAR)\b(?!\s*/?\s*USDT)\s*[:=\-]?\s*(.*)$"
 )
 # A bare "Target" / "Targets" / "TP" heading: the prices follow, one per line.
 _TP_HEADING_RE = re.compile(r"^(?:TP|TAKE[\s_-]*PROFIT|TARGET)S?\s*[:=\-]?\s*$")
@@ -103,7 +113,8 @@ def _numbers(fragment: str, field: str) -> list[Decimal]:
 def _parse_symbol(text: str) -> str:
     symbols = {
         f"{match.group(1)}USDT"
-        for match in _SYMBOL_RE.finditer(text)
+        for pattern in (_SYMBOL_RE, _SPACED_SYMBOL_RE)
+        for match in pattern.finditer(text)
         if re.search(r"[A-Z]", match.group(1))
     }
     if not symbols:
@@ -172,6 +183,7 @@ def parse_signal(
     stop_lines: list[list[Decimal]] = []
     take_profits: list[Decimal] = []
     in_target_list = False
+    unread_stop = False
     for raw_line in upper.splitlines():
         line = _LINE_PREFIX_JUNK.sub("", raw_line).strip()
         if in_target_list:
@@ -191,12 +203,14 @@ def parse_signal(
             in_target_list = False
         if (match := _ENTRY_RE.match(line)) or (match := _ENTRY_AROUND_RE.match(line)):
             entry_lines.append(_numbers(match.group(1), "entry"))
-        elif match := _STOP_RE.match(line):
+        elif match := _STOP_RE.match(line) or _STOP_BARE_RE.match(line):
             stop_lines.append(_numbers(match.group(1), "stop loss"))
         elif _TP_HEADING_RE.match(line):
             in_target_list = True
         elif match := _TP_RE.match(line):
             take_profits.extend(_numbers(match.group(1), "take profit"))
+        elif _STOP_KEYWORD_RE.match(line):
+            unread_stop = True
 
     if not entry_lines or not entry_lines[0]:
         raise SignalParseError("NO_ENTRY", "no numeric entry price")
@@ -209,12 +223,12 @@ def parse_signal(
     entry_low, entry_high = min(entry_values), max(entry_values)
     stop_loss_is_default = False
     if not stop_lines:
-        if default_stop_loss_pct is None:
+        # A stop line that cannot be read is never replaced by the default.
+        if default_stop_loss_pct is None or unread_stop:
             raise SignalParseError("NO_STOP_LOSS", "no numeric stop loss")
         stop_loss = _default_stop(side, entry_low, entry_high, default_stop_loss_pct)
         stop_loss_is_default = True
     else:
-        # A stop line that cannot be read is never replaced by the default.
         if not stop_lines[0]:
             raise SignalParseError("NO_STOP_LOSS", "no numeric stop loss")
         if len(stop_lines) > 1 or len(stop_lines[0]) > 1:
